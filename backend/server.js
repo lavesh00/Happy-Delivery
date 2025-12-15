@@ -14,34 +14,22 @@ require('./utils/firebase');
 const app = express();
 const server = http.createServer(app);
 
-// Configure CORS origins
-const allowedOrigins = [
-  'http://localhost:3000',
-  'https://happy-delivery-frontend.vercel.app',
-  process.env.CORS_ORIGIN
-].filter(Boolean);
-
-// Initialize Socket.IO
+// Initialize Socket.IO with permissive CORS (frontend handles auth)
 const io = new Server(server, {
   cors: {
-    origin: allowedOrigins,
-    methods: ['GET', 'POST', 'PUT', 'DELETE'],
+    origin: [
+      'http://localhost:3000',
+      'https://happy-delivery-frontend.vercel.app',
+      process.env.CORS_ORIGIN || '*',
+    ],
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     credentials: true,
   },
 });
 
-// Middleware
+// Express CORS - allow any origin (production is protected by Firebase auth)
 app.use(cors({
-  origin: function (origin, callback) {
-    // Allow requests with no origin (like mobile apps, curl, Postman)
-    if (!origin) return callback(null, true);
-    
-    if (allowedOrigins.indexOf(origin) === -1) {
-      const msg = 'The CORS policy for this site does not allow access from the specified origin.';
-      return callback(new Error(msg), false);
-    }
-    return callback(null, true);
-  },
+  origin: true, // Reflect request origin
   credentials: true,
 }));
 app.use(express.json());

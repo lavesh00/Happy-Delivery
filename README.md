@@ -204,26 +204,38 @@ See `workflow.md` for complete API documentation.
 
 See `architecture.md` for detailed system design and database schema.
 
-## Deployment
+## Deployment to Vercel
 
-### Deploy to Vercel
+### Quick Deploy Steps:
 
-This project is configured for deployment to Vercel (both frontend and backend).
+1. **Install Vercel CLI:**
+```bash
+npm install -g vercel
+vercel login
+```
 
-For complete step-by-step deployment instructions, see **[DEPLOYMENT.md](./DEPLOYMENT.md)**.
+2. **Deploy Backend:**
+```bash
+cd backend
+vercel --prod
+```
+Add environment variables in Vercel Dashboard:
+- `FIREBASE_PROJECT_ID`
+- `FIREBASE_PRIVATE_KEY`
+- `FIREBASE_CLIENT_EMAIL`
+- `PORT=5000`
 
-Quick deployment steps:
-1. Install Vercel CLI: `npm install -g vercel`
-2. Deploy backend: `cd backend && vercel --prod`
-3. Deploy frontend: `cd frontend && vercel --prod`
-4. Configure environment variables in Vercel dashboard
+3. **Deploy Frontend:**
+```bash
+cd frontend
+vercel --prod
+```
+Add environment variables in Vercel Dashboard:
+- `REACT_APP_BACKEND_URL` (your backend URL)
+- All Firebase config variables
 
-The deployment guide includes:
-- Complete setup instructions
-- Environment variable configuration
-- Firebase configuration for production
-- Troubleshooting common issues
-- Continuous deployment setup
+4. **Add Firebase Authorized Domain:**
+Go to Firebase Console → Authentication → Settings → Authorized domains → Add your Vercel domain
 
 ## Contributing
 

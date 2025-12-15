@@ -40,8 +40,7 @@ One user can be both a sender and a delivery partner - no need to switch account
 - Nominatim API for geocoding
 
 ### Hosting
-- Vercel (frontend)
-- Render.com (backend)
+- Vercel (frontend and backend)
 
 ## Project Structure
 
@@ -204,6 +203,27 @@ See `workflow.md` for complete API documentation.
 ## System Architecture
 
 See `architecture.md` for detailed system design and database schema.
+
+## Deployment
+
+### Deploy to Vercel
+
+This project is configured for deployment to Vercel (both frontend and backend).
+
+For complete step-by-step deployment instructions, see **[DEPLOYMENT.md](./DEPLOYMENT.md)**.
+
+Quick deployment steps:
+1. Install Vercel CLI: `npm install -g vercel`
+2. Deploy backend: `cd backend && vercel --prod`
+3. Deploy frontend: `cd frontend && vercel --prod`
+4. Configure environment variables in Vercel dashboard
+
+The deployment guide includes:
+- Complete setup instructions
+- Environment variable configuration
+- Firebase configuration for production
+- Troubleshooting common issues
+- Continuous deployment setup
 
 ## Contributing
 

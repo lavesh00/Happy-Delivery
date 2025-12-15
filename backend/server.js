@@ -60,9 +60,35 @@ app.get('/api', (req, res) => {
 // Mount routes
 app.use('/api/deliveries', deliveryRoutes);
 
-// Socket.IO connection handler
-io.on('connection', (socket) => {
+// Import socket handlers
+const { handleDeliverySocket } = require('./socket/deliverySocket');
+const { handleChatSocket } = require('./socket/chatSocket');
+const { auth } = require('./utils/firebase');
+
+// Socket.IO connection handler with authentication
+io.on('connection', async (socket) => {
   console.log('User connected:', socket.id);
+
+  // Authenticate socket connection
+  try {
+    const token = socket.handshake.auth.token;
+    if (token) {
+      const decodedToken = await auth.verifyIdToken(token);
+      socket.user = {
+        uid: decodedToken.uid,
+        email: decodedToken.email,
+      };
+      console.log('Socket authenticated for user:', socket.user.uid);
+    } else {
+      console.log('Socket connection without authentication');
+    }
+  } catch (error) {
+    console.error('Socket authentication error:', error);
+  }
+
+  // Initialize socket handlers
+  handleDeliverySocket(io, socket);
+  handleChatSocket(io, socket);
 
   socket.on('disconnect', () => {
     console.log('User disconnected:', socket.id);

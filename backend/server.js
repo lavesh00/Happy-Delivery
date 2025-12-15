@@ -46,13 +46,19 @@ app.get('/health', (req, res) => {
   });
 });
 
-// API Routes (to be added)
+// Import routes
+const deliveryRoutes = require('./routes/deliveries');
+
+// API Routes
 app.get('/api', (req, res) => {
   res.json({
     message: 'Happy Delivery API',
     version: '1.0.0',
   });
 });
+
+// Mount routes
+app.use('/api/deliveries', deliveryRoutes);
 
 // Socket.IO connection handler
 io.on('connection', (socket) => {

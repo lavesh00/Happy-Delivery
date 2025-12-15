@@ -2,6 +2,11 @@ const { auth } = require('../utils/firebase');
 
 // Middleware to verify Firebase ID token
 const verifyToken = async (req, res, next) => {
+  // Skip authentication for OPTIONS requests (CORS preflight)
+  if (req.method === 'OPTIONS') {
+    return next();
+  }
+
   try {
     const authHeader = req.headers.authorization;
 

@@ -279,11 +279,55 @@ const getUserDeliveries = async (req, res) => {
   }
 };
 
+// Upload image (item or delivery proof)
+const uploadImage = async (req, res) => {
+  try {
+    const { deliveryId, type } = req.body;
+    const file = req.file;
+
+    if (!file) {
+      return res.status(400).json({ error: 'No image file provided' });
+    }
+
+    if (!deliveryId || !type) {
+      return res.status(400).json({ error: 'Missing deliveryId or type' });
+    }
+
+    // Upload to Firebase Storage
+    const bucket = storage.bucket();
+    const fileName = `deliveries/${deliveryId}/${type}_${Date.now()}.jpg`;
+    const fileUpload = bucket.file(fileName);
+
+    await fileUpload.save(file.buffer, {
+      metadata: {
+        contentType: file.mimetype,
+      },
+    });
+
+    // Make file publicly accessible
+    await fileUpload.makePublic();
+
+    const imageUrl = `https://storage.googleapis.com/${bucket.name}/${fileName}`;
+
+    res.json({
+      imageUrl,
+      message: 'Image uploaded successfully',
+    });
+  } catch (error) {
+    console.error('Error uploading image:', error);
+    res.status(500).json({
+      error: 'Failed to upload image',
+      details: error.message,
+    });
+  }
+};
+
 module.exports = {
   getNearbyDeliveries,
   getDeliveryById,
   acceptDelivery,
   cancelDelivery,
   getUserDeliveries,
+  uploadImage,
 };
 

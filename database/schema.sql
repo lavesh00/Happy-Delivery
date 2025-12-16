@@ -121,34 +121,43 @@ ALTER TABLE messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE rewards ENABLE ROW LEVEL SECURITY;
 
--- Users policies
+-- Users policies (drop if exists to avoid errors on re-run)
+DROP POLICY IF EXISTS "Users can view own profile" ON users;
 CREATE POLICY "Users can view own profile" ON users
   FOR SELECT USING (auth.uid() = id);
 
+DROP POLICY IF EXISTS "Users can insert own profile" ON users;
 CREATE POLICY "Users can insert own profile" ON users
   FOR INSERT WITH CHECK (auth.uid() = id);
 
+DROP POLICY IF EXISTS "Users can update own profile" ON users;
 CREATE POLICY "Users can update own profile" ON users
   FOR UPDATE USING (auth.uid() = id);
 
--- Deliveries policies
+-- Deliveries policies (drop if exists to avoid errors on re-run)
+DROP POLICY IF EXISTS "Users can view own deliveries" ON deliveries;
 CREATE POLICY "Users can view own deliveries" ON deliveries
   FOR SELECT USING (auth.uid() = sender_id OR auth.uid() = delivery_partner_id);
 
+DROP POLICY IF EXISTS "Users can create deliveries" ON deliveries;
 CREATE POLICY "Users can create deliveries" ON deliveries
   FOR INSERT WITH CHECK (auth.uid() = sender_id);
 
+DROP POLICY IF EXISTS "Users can update own deliveries" ON deliveries;
 CREATE POLICY "Users can update own deliveries" ON deliveries
   FOR UPDATE USING (auth.uid() = sender_id OR auth.uid() = delivery_partner_id);
 
--- Chats policies
+-- Chats policies (drop if exists to avoid errors on re-run)
+DROP POLICY IF EXISTS "Users can view own chats" ON chats;
 CREATE POLICY "Users can view own chats" ON chats
   FOR SELECT USING (auth.uid() = sender_id OR auth.uid() = delivery_partner_id);
 
+DROP POLICY IF EXISTS "Users can create chats" ON chats;
 CREATE POLICY "Users can create chats" ON chats
   FOR INSERT WITH CHECK (auth.uid() = sender_id OR auth.uid() = delivery_partner_id);
 
--- Messages policies
+-- Messages policies (drop if exists to avoid errors on re-run)
+DROP POLICY IF EXISTS "Users can view messages in own chats" ON messages;
 CREATE POLICY "Users can view messages in own chats" ON messages
   FOR SELECT USING (
     EXISTS (
@@ -158,6 +167,7 @@ CREATE POLICY "Users can view messages in own chats" ON messages
     )
   );
 
+DROP POLICY IF EXISTS "Users can send messages in own chats" ON messages;
 CREATE POLICY "Users can send messages in own chats" ON messages
   FOR INSERT WITH CHECK (
     EXISTS (
@@ -168,14 +178,17 @@ CREATE POLICY "Users can send messages in own chats" ON messages
     AND auth.uid() = sender_id
   );
 
--- Notifications policies
+-- Notifications policies (drop if exists to avoid errors on re-run)
+DROP POLICY IF EXISTS "Users can view own notifications" ON notifications;
 CREATE POLICY "Users can view own notifications" ON notifications
   FOR SELECT USING (auth.uid() = user_id);
 
+DROP POLICY IF EXISTS "Users can update own notifications" ON notifications;
 CREATE POLICY "Users can update own notifications" ON notifications
   FOR UPDATE USING (auth.uid() = user_id);
 
--- Rewards policies
+-- Rewards policies (drop if exists to avoid errors on re-run)
+DROP POLICY IF EXISTS "Users can view own rewards" ON rewards;
 CREATE POLICY "Users can view own rewards" ON rewards
   FOR SELECT USING (auth.uid() = user_id);
 
@@ -217,14 +230,16 @@ ALTER TABLE users
 -- 7. Click "Create bucket"
 --
 -- Storage Policies (Run in SQL Editor after creating bucket):
--- Allow authenticated users to upload
+-- Allow authenticated users to upload (drop if exists to avoid errors on re-run)
+DROP POLICY IF EXISTS "Users can upload delivery images" ON storage.objects;
 CREATE POLICY "Users can upload delivery images" ON storage.objects
   FOR INSERT WITH CHECK (
     bucket_id = 'delivery-images' AND
     auth.role() = 'authenticated'
   );
 
--- Allow public read access
+-- Allow public read access (drop if exists to avoid errors on re-run)
+DROP POLICY IF EXISTS "Public can view delivery images" ON storage.objects;
 CREATE POLICY "Public can view delivery images" ON storage.objects
   FOR SELECT USING (bucket_id = 'delivery-images');
 

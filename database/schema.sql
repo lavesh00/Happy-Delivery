@@ -194,3 +194,24 @@ CREATE TRIGGER update_deliveries_updated_at BEFORE UPDATE ON deliveries
 CREATE TRIGGER update_chats_updated_at BEFORE UPDATE ON chats
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+-- Storage Bucket Setup (Run in Supabase Dashboard → Storage)
+-- 1. Go to Storage in Supabase Dashboard
+-- 2. Click "Create a new bucket"
+-- 3. Name: delivery-images
+-- 4. Public bucket: YES (so images can be accessed via URL)
+-- 5. File size limit: 5MB (or as needed)
+-- 6. Allowed MIME types: image/jpeg, image/png, image/jpg, image/webp
+-- 7. Click "Create bucket"
+--
+-- Storage Policies (Run in SQL Editor after creating bucket):
+-- Allow authenticated users to upload
+CREATE POLICY "Users can upload delivery images" ON storage.objects
+  FOR INSERT WITH CHECK (
+    bucket_id = 'delivery-images' AND
+    auth.role() = 'authenticated'
+  );
+
+-- Allow public read access
+CREATE POLICY "Public can view delivery images" ON storage.objects
+  FOR SELECT USING (bucket_id = 'delivery-images');
+

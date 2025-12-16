@@ -215,10 +215,14 @@ BEGIN
     0,
     0,
     0.00
-  );
+  )
+  ON CONFLICT (id) DO NOTHING;
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- Grant execute permission on the function
+GRANT EXECUTE ON FUNCTION public.handle_new_user() TO postgres, anon, authenticated, service_role;
 
 -- Trigger to create user profile on auth user creation
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;

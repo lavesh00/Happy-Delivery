@@ -1,13 +1,5 @@
 const { supabase } = require('../utils/supabase');
 const { isWithinRadius } = require('../utils/distance');
-const cloudinary = require('cloudinary').v2;
-
-// Configure Cloudinary (free image storage)
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
 
 // Get nearby delivery requests for delivery partners
 const getNearbyDeliveries = async (req, res) => {
@@ -58,20 +50,22 @@ const getDeliveryById = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const doc = await db.collection('deliveries').doc(id).get();
+    const { data: delivery, error } = await supabase
+      .from('deliveries')
+      .select('*')
+      .eq('id', id)
+      .single();
 
-    if (!doc.exists) {
+    if (error || !delivery) {
       return res.status(404).json({
         error: 'Delivery not found',
       });
     }
 
-    const delivery = { id: doc.id, ...doc.data() };
-
     // Check if user has access to this delivery
     if (
-      delivery.senderId !== req.user.uid &&
-      delivery.deliveryPartnerId !== req.user.uid
+      delivery.sender_id !== req.user.id &&
+      delivery.delivery_partner_id !== req.user.id
     ) {
       return res.status(403).json({
         error: 'Unauthorized access to this delivery',
@@ -91,18 +85,19 @@ const getDeliveryById = async (req, res) => {
 const acceptDelivery = async (req, res) => {
   try {
     const { id } = req.params;
-    const { partnerName, partnerPhone } = req.body;
 
-    const deliveryRef = db.collection('deliveries').doc(id);
-    const doc = await deliveryRef.get();
+    // Get delivery
+    const { data: delivery, error: deliveryError } = await supabase
+      .from('deliveries')
+      .select('*')
+      .eq('id', id)
+      .single();
 
-    if (!doc.exists) {
+    if (deliveryError || !delivery) {
       return res.status(404).json({
         error: 'Delivery not found',
       });
     }
-
-    const delivery = doc.data();
 
     // Check if delivery is still pending
     if (delivery.status !== 'pending') {
@@ -112,44 +107,47 @@ const acceptDelivery = async (req, res) => {
     }
 
     // Check if user is trying to accept their own delivery
-    if (delivery.senderId === req.user.uid) {
+    if (delivery.sender_id === req.user.id) {
       return res.status(400).json({
         error: 'Cannot accept your own delivery request',
       });
     }
 
     // Update delivery
-    await deliveryRef.update({
-      deliveryPartnerId: req.user.uid,
-      partnerName,
-      partnerPhone,
-      status: 'accepted',
-      acceptedAt: new Date(),
-    });
+    const { error: updateError } = await supabase
+      .from('deliveries')
+      .update({
+        delivery_partner_id: req.user.id,
+        status: 'accepted',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id);
+
+    if (updateError) throw updateError;
 
     // Create chat for this delivery
-    await db.collection('chats').doc(id).set({
-      deliveryId: id,
-      senderId: delivery.senderId,
-      deliveryPartnerId: req.user.uid,
-      messages: [
-        {
-          id: Date.now().toString(),
-          senderId: 'system',
-          senderName: 'System',
-          text: `Payment for this delivery: Rs. ${delivery.deliveryAmount}. This is the initial amount. You can discuss and negotiate directly. The platform does not handle payments - settle directly after delivery.`,
-          timestamp: new Date(),
-          type: 'system',
-        },
-      ],
-      pinnedAmount: null,
-      pinnedBy: null,
-      pinnedAt: null,
-      amountConfirmed: false,
-      expiresAt: null,
-      createdAt: new Date(),
-      lastMessageAt: new Date(),
-    });
+    const { data: chat, error: chatError } = await supabase
+      .from('chats')
+      .insert({
+        delivery_id: id,
+        sender_id: delivery.sender_id,
+        delivery_partner_id: req.user.id,
+        agreed_amount: null,
+      })
+      .select()
+      .single();
+
+    if (chatError) throw chatError;
+
+    // Add system message
+    await supabase
+      .from('messages')
+      .insert({
+        chat_id: chat.id,
+        sender_id: 'system',
+        content: `Payment for this delivery: Rs. ${delivery.delivery_amount}. This is the initial amount. You can discuss and negotiate directly. The platform does not handle payments - settle directly after delivery.`,
+        is_system: true,
+      });
 
     res.json({
       message: 'Delivery accepted successfully',
@@ -169,21 +167,23 @@ const cancelDelivery = async (req, res) => {
     const { id } = req.params;
     const { reason } = req.body;
 
-    const deliveryRef = db.collection('deliveries').doc(id);
-    const doc = await deliveryRef.get();
+    // Get delivery
+    const { data: delivery, error: deliveryError } = await supabase
+      .from('deliveries')
+      .select('*')
+      .eq('id', id)
+      .single();
 
-    if (!doc.exists) {
+    if (deliveryError || !delivery) {
       return res.status(404).json({
         error: 'Delivery not found',
       });
     }
 
-    const delivery = doc.data();
-
     // Check if user has permission to cancel
     if (
-      delivery.senderId !== req.user.uid &&
-      delivery.deliveryPartnerId !== req.user.uid
+      delivery.sender_id !== req.user.id &&
+      delivery.delivery_partner_id !== req.user.id
     ) {
       return res.status(403).json({
         error: 'Unauthorized to cancel this delivery',
@@ -198,23 +198,18 @@ const cancelDelivery = async (req, res) => {
     }
 
     // Update delivery
-    await deliveryRef.update({
-      status: 'cancelled',
-      cancellationReason: reason || 'No reason provided',
-      cancelledBy: req.user.uid,
-      cancelledAt: new Date(),
-    });
+    const { error: updateError } = await supabase
+      .from('deliveries')
+      .update({
+        status: 'cancelled',
+        cancellation_reason: reason || 'No reason provided',
+        cancelled_by: req.user.id,
+        cancelled_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id);
 
-    // Update chat expiration if accepted
-    if (delivery.status !== 'pending') {
-      const chatRef = db.collection('chats').doc(id);
-      const expiresAt = new Date();
-      expiresAt.setMinutes(expiresAt.getMinutes() + 10); // 10 minutes from now
-
-      await chatRef.update({
-        expiresAt,
-      });
-    }
+    if (updateError) throw updateError;
 
     res.json({
       message: 'Delivery cancelled successfully',
@@ -234,51 +229,66 @@ const getUserDeliveries = async (req, res) => {
     const { role, status } = req.query; // role: 'sender' | 'partner', status: optional
 
     // Check authorization
-    if (userId !== req.user.uid) {
+    if (userId !== req.user.id) {
       return res.status(403).json({
         error: 'Unauthorized access',
       });
     }
 
-    let query = db.collection('deliveries');
+    let deliveries = [];
 
     if (role === 'sender') {
-      query = query.where('senderId', '==', userId);
+      let query = supabase
+        .from('deliveries')
+        .select('*')
+        .eq('sender_id', userId);
+      
+      if (status) {
+        query = query.eq('status', status);
+      }
+      
+      const { data, error } = await query.order('created_at', { ascending: false });
+      if (error) throw error;
+      deliveries = data || [];
     } else if (role === 'partner') {
-      query = query.where('deliveryPartnerId', '==', userId);
+      let query = supabase
+        .from('deliveries')
+        .select('*')
+        .eq('delivery_partner_id', userId);
+      
+      if (status) {
+        query = query.eq('status', status);
+      }
+      
+      const { data, error } = await query.order('created_at', { ascending: false });
+      if (error) throw error;
+      deliveries = data || [];
     } else {
       // Get both sender and partner deliveries
-      const senderSnapshot = await db.collection('deliveries')
-        .where('senderId', '==', userId)
-        .get();
-      
-      const partnerSnapshot = await db.collection('deliveries')
-        .where('deliveryPartnerId', '==', userId)
-        .get();
+      const [senderResult, partnerResult] = await Promise.all([
+        supabase
+          .from('deliveries')
+          .select('*')
+          .eq('sender_id', userId)
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('deliveries')
+          .select('*')
+          .eq('delivery_partner_id', userId)
+          .order('created_at', { ascending: false }),
+      ]);
 
-      const deliveries = [];
-      senderSnapshot.forEach(doc => {
-        deliveries.push({ id: doc.id, ...doc.data(), userRole: 'sender' });
-      });
-      partnerSnapshot.forEach(doc => {
-        deliveries.push({ id: doc.id, ...doc.data(), userRole: 'partner' });
-      });
+      if (senderResult.error) throw senderResult.error;
+      if (partnerResult.error) throw partnerResult.error;
+
+      deliveries = [
+        ...(senderResult.data || []).map(d => ({ ...d, userRole: 'sender' })),
+        ...(partnerResult.data || []).map(d => ({ ...d, userRole: 'partner' })),
+      ];
 
       // Sort by creation date
-      deliveries.sort((a, b) => b.createdAt - a.createdAt);
-
-      return res.json({ deliveries });
+      deliveries.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     }
-
-    if (status) {
-      query = query.where('status', '==', status);
-    }
-
-    const snapshot = await query.orderBy('createdAt', 'desc').get();
-    const deliveries = [];
-    snapshot.forEach(doc => {
-      deliveries.push({ id: doc.id, ...doc.data() });
-    });
 
     res.json({ deliveries });
   } catch (error) {
@@ -289,7 +299,7 @@ const getUserDeliveries = async (req, res) => {
   }
 };
 
-// Upload image (item verification or delivery proof)
+// Upload image (item verification or delivery proof) to Supabase Storage
 const uploadImage = async (req, res) => {
   try {
     const { deliveryId, type } = req.body;
@@ -307,35 +317,38 @@ const uploadImage = async (req, res) => {
       return res.status(400).json({ error: 'Missing deliveryId or type' });
     }
 
-    // Check Cloudinary config
-    if (!process.env.CLOUDINARY_CLOUD_NAME || !process.env.CLOUDINARY_API_KEY || !process.env.CLOUDINARY_API_SECRET) {
-      console.error('Cloudinary not configured:', {
-        hasCloudName: !!process.env.CLOUDINARY_CLOUD_NAME,
-        hasApiKey: !!process.env.CLOUDINARY_API_KEY,
-        hasApiSecret: !!process.env.CLOUDINARY_API_SECRET,
-      });
-      return res.status(500).json({ error: 'Image storage is not configured on the server. Please check environment variables.' });
-    }
+    // Upload to Supabase Storage
+    const fileName = `${deliveryId}/${type}_${Date.now()}.${file.mimetype.split('/')[1]}`;
+    const filePath = `deliveries/${fileName}`;
 
-    console.log('Uploading to Cloudinary...', {
-      cloudName: process.env.CLOUDINARY_CLOUD_NAME,
+    console.log('Uploading to Supabase Storage...', {
+      filePath,
       fileSize: file.buffer.length,
       mimetype: file.mimetype,
     });
 
-    // Upload to Cloudinary using data URI (simpler and more reliable)
-    const dataUri = `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
-    
-    const uploadResult = await cloudinary.uploader.upload(dataUri, {
-      folder: `happy-delivery/${deliveryId}`,
-      resource_type: 'image',
-      public_id: `${type}_${Date.now()}`,
-      overwrite: false,
-    });
+    const { data, error } = await supabase.storage
+      .from('delivery-images')
+      .upload(filePath, file.buffer, {
+        contentType: file.mimetype,
+        upsert: false,
+      });
 
-    console.log('Upload successful:', uploadResult.secure_url);
+    if (error) {
+      console.error('Supabase Storage upload error:', error);
+      throw error;
+    }
 
-    return res.json({ imageUrl: uploadResult.secure_url });
+    // Get public URL
+    const { data: urlData } = supabase.storage
+      .from('delivery-images')
+      .getPublicUrl(filePath);
+
+    const imageUrl = urlData.publicUrl;
+
+    console.log('Upload successful:', imageUrl);
+
+    return res.json({ imageUrl });
   } catch (error) {
     console.error('Error uploading image:', error);
     console.error('Error details:', {

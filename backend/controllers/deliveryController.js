@@ -293,39 +293,57 @@ const uploadImage = async (req, res) => {
     const { deliveryId, type } = req.body;
     const file = req.file;
 
+    console.log('Upload request received:', { deliveryId, type, hasFile: !!file });
+
     if (!file) {
+      console.error('No file in request');
       return res.status(400).json({ error: 'No image file provided' });
     }
 
     if (!deliveryId || !type) {
+      console.error('Missing deliveryId or type:', { deliveryId, type });
       return res.status(400).json({ error: 'Missing deliveryId or type' });
     }
 
-    if (!process.env.CLOUDINARY_CLOUD_NAME) {
-      return res.status(500).json({ error: 'Image storage is not configured on the server' });
+    // Check Cloudinary config
+    if (!process.env.CLOUDINARY_CLOUD_NAME || !process.env.CLOUDINARY_API_KEY || !process.env.CLOUDINARY_API_SECRET) {
+      console.error('Cloudinary not configured:', {
+        hasCloudName: !!process.env.CLOUDINARY_CLOUD_NAME,
+        hasApiKey: !!process.env.CLOUDINARY_API_KEY,
+        hasApiSecret: !!process.env.CLOUDINARY_API_SECRET,
+      });
+      return res.status(500).json({ error: 'Image storage is not configured on the server. Please check environment variables.' });
     }
 
-    // Upload to Cloudinary using upload_stream (works with memory storage)
-    const uploadResult = await new Promise((resolve, reject) => {
-      const stream = cloudinary.uploader.upload_stream(
-        {
-          folder: `happy-delivery/${deliveryId}`,
-          resource_type: 'image',
-          public_id: `${type}_${Date.now()}`,
-        },
-        (error, result) => {
-          if (error) return reject(error);
-          return resolve(result);
-        }
-      );
-
-      stream.end(file.buffer);
+    console.log('Uploading to Cloudinary...', {
+      cloudName: process.env.CLOUDINARY_CLOUD_NAME,
+      fileSize: file.buffer.length,
+      mimetype: file.mimetype,
     });
+
+    // Upload to Cloudinary using data URI (simpler and more reliable)
+    const dataUri = `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
+    
+    const uploadResult = await cloudinary.uploader.upload(dataUri, {
+      folder: `happy-delivery/${deliveryId}`,
+      resource_type: 'image',
+      public_id: `${type}_${Date.now()}`,
+      overwrite: false,
+    });
+
+    console.log('Upload successful:', uploadResult.secure_url);
 
     return res.json({ imageUrl: uploadResult.secure_url });
   } catch (error) {
     console.error('Error uploading image:', error);
-    return res.status(500).json({ error: 'Failed to upload image' });
+    console.error('Error details:', {
+      message: error.message,
+      stack: error.stack,
+    });
+    return res.status(500).json({ 
+      error: 'Failed to upload image',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined,
+    });
   }
 };
 

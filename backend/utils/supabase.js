@@ -9,7 +9,7 @@ if (!supabaseUrl || !supabaseServiceKey) {
 }
 
 // Create Supabase admin client (uses service role key for admin operations)
-export const supabase = createClient(supabaseUrl, supabaseServiceKey, {
+const supabase = createClient(supabaseUrl, supabaseServiceKey, {
   auth: {
     autoRefreshToken: false,
     persistSession: false,
@@ -17,7 +17,7 @@ export const supabase = createClient(supabaseUrl, supabaseServiceKey, {
 });
 
 // Helper function to verify JWT token
-export const verifyToken = async (token) => {
+const verifyToken = async (token) => {
   try {
     const { data, error } = await supabase.auth.getUser(token);
     if (error) throw error;

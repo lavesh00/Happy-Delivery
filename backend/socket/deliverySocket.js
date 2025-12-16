@@ -1,4 +1,4 @@
-const { db } = require('../utils/firebase');
+const { supabase } = require('../utils/supabase');
 const { isWithinRadius } = require('../utils/distance');
 
 // Handle delivery-related socket events
@@ -7,8 +7,8 @@ const handleDeliverySocket = (io, socket) => {
 
   // User joins their personal room
   if (socket.user) {
-    socket.join(`user:${socket.user.uid}`);
-    console.log(`User ${socket.user.uid} joined their room`);
+    socket.join(`user:${socket.user.id}`);
+    console.log(`User ${socket.user.id} joined their room`);
   }
 
   // Join a delivery room
@@ -33,15 +33,19 @@ const handleDeliverySocket = (io, socket) => {
 
     try {
       // Update user location in database
-      await db.collection('users').doc(socket.user.uid).update({
-        currentLocation: { lat, lng },
-        updatedAt: new Date(),
-      });
+      await supabase
+        .from('users')
+        .update({
+          current_location_lat: lat,
+          current_location_lng: lng,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', socket.user.id);
 
       // Broadcast location to delivery room (sender can see)
       io.to(`delivery:${deliveryId}`).emit('location-updated', {
         deliveryId,
-        partnerId: socket.user.uid,
+        partnerId: socket.user.id,
         location: { lat, lng },
         timestamp: new Date(),
       });
@@ -58,29 +62,34 @@ const handleDeliverySocket = (io, socket) => {
 
     try {
       // Get delivery details
-      const deliveryDoc = await db.collection('deliveries').doc(deliveryId).get();
-      if (!deliveryDoc.exists) return;
+      const { data: delivery, error } = await supabase
+        .from('deliveries')
+        .select('*')
+        .eq('id', deliveryId)
+        .single();
 
-      const delivery = { id: deliveryDoc.id, ...deliveryDoc.data() };
+      if (error || !delivery) return;
 
       // Find available delivery partners nearby
-      const usersSnapshot = await db.collection('users')
-        .where('isAvailable', '==', true)
-        .get();
+      const { data: users, error: usersError } = await supabase
+        .from('users')
+        .select('*')
+        .eq('is_available', true);
+
+      if (usersError) throw usersError;
 
       const nearbyPartners = [];
-      usersSnapshot.forEach(doc => {
-        const user = doc.data();
-        if (user.currentLocation && user.currentLocation.lat) {
+      users.forEach(user => {
+        if (user.current_location_lat && user.current_location_lng) {
           const distance = isWithinRadius(
             sourceLocation.lat,
             sourceLocation.lng,
-            user.currentLocation.lat,
-            user.currentLocation.lng,
+            user.current_location_lat,
+            user.current_location_lng,
             10 // 10 km radius
           );
           if (distance) {
-            nearbyPartners.push(doc.id);
+            nearbyPartners.push(user.id);
           }
         }
       });
@@ -211,4 +220,3 @@ const handleDeliverySocket = (io, socket) => {
 };
 
 module.exports = { handleDeliverySocket };
-

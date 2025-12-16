@@ -6,12 +6,12 @@ const path = require('path');
 // Load environment variables from parent directory
 dotenv.config({ path: path.join(__dirname, '..', '.env') });
 
-// Import Firebase (must be after dotenv)
+// Import Supabase (must be after dotenv)
 try {
-  require('../utils/firebase');
-  console.log('Firebase initialized successfully');
+  require('../utils/supabase');
+  console.log('Supabase initialized successfully');
 } catch (error) {
-  console.error('Firebase initialization error:', error);
+  console.error('Supabase initialization error:', error);
 }
 
 // Create Express app
@@ -39,18 +39,16 @@ app.use((req, res, next) => {
 
 // Health check endpoint
 app.get('/health', (req, res) => {
-  const firebaseConfigured = !!(
-    process.env.FIREBASE_PROJECT_ID &&
-    process.env.FIREBASE_PRIVATE_KEY &&
-    process.env.FIREBASE_CLIENT_EMAIL
+  const supabaseConfigured = !!(
+    process.env.SUPABASE_URL &&
+    process.env.SUPABASE_SERVICE_ROLE_KEY
   );
   
   res.json({
     status: 'ok',
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
-    firebase: firebaseConfigured ? 'configured' : 'missing credentials',
-    cloudinary: process.env.CLOUDINARY_CLOUD_NAME ? 'configured' : 'missing credentials',
+    supabase: supabaseConfigured ? 'configured' : 'missing credentials',
   });
 });
 

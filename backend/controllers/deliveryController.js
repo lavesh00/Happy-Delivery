@@ -319,36 +319,19 @@ const uploadImage = async (req, res) => {
       cloudName: process.env.CLOUDINARY_CLOUD_NAME,
       fileSize: file.buffer.length,
       mimetype: file.mimetype,
-      deliveryId,
-      type,
     });
 
-    // Upload to Cloudinary using upload_stream (more reliable for large files)
-    const uploadResult = await new Promise((resolve, reject) => {
-      const uploadStream = cloudinary.uploader.upload_stream(
-        {
-          folder: `happy-delivery/${deliveryId}`,
-          resource_type: 'image',
-          public_id: `${type}_${Date.now()}`,
-          transformation: [
-            { width: 1200, height: 1200, crop: 'limit' }, // Limit size
-            { quality: 'auto:good' }, // Auto quality
-            { fetch_format: 'auto' }, // Auto format
-          ],
-        },
-        (error, result) => {
-          if (error) {
-            console.error('Cloudinary upload error:', error);
-            return reject(error);
-          }
-          console.log('Upload successful:', result.secure_url);
-          return resolve(result);
-        }
-      );
-
-      // Write the buffer to the stream
-      uploadStream.end(file.buffer);
+    // Upload to Cloudinary using data URI (simpler and more reliable)
+    const dataUri = `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
+    
+    const uploadResult = await cloudinary.uploader.upload(dataUri, {
+      folder: `happy-delivery/${deliveryId}`,
+      resource_type: 'image',
+      public_id: `${type}_${Date.now()}`,
+      overwrite: false,
     });
+
+    console.log('Upload successful:', uploadResult.secure_url);
 
     return res.json({ imageUrl: uploadResult.secure_url });
   } catch (error) {

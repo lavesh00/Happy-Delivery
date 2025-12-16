@@ -1,12 +1,18 @@
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
+const path = require('path');
 
-// Load environment variables
-dotenv.config();
+// Load environment variables from parent directory
+dotenv.config({ path: path.join(__dirname, '..', '.env') });
 
-// Import Firebase
-require('../utils/firebase');
+// Import Firebase (must be after dotenv)
+try {
+  require('../utils/firebase');
+  console.log('Firebase initialized successfully');
+} catch (error) {
+  console.error('Firebase initialization error:', error);
+}
 
 // Create Express app
 const app = express();
@@ -25,6 +31,9 @@ app.use(express.urlencoded({ extended: true }));
 // Request logging middleware
 app.use((req, res, next) => {
   console.log(`${new Date().toISOString()} - ${req.method} ${req.path}`);
+  // Add timeout to prevent hanging requests
+  req.setTimeout(30000); // 30 seconds
+  res.setTimeout(30000);
   next();
 });
 

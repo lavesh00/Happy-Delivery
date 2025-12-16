@@ -14,10 +14,36 @@ const {
 // Multer setup for in-memory image uploads
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
+  limits: { 
+    fileSize: 10 * 1024 * 1024, // 10MB limit
+  },
+  fileFilter: (req, file, cb) => {
+    // Accept images only
+    if (!file.mimetype.startsWith('image/')) {
+      cb(new Error('Only image files are allowed'), false);
+      return;
+    }
+    cb(null, true);
+  },
 });
 
-// All routes require authentication
+// Test endpoint to verify Cloudinary config (no auth needed)
+router.get('/test-cloudinary', (req, res) => {
+  const hasConfig = !!(
+    process.env.CLOUDINARY_CLOUD_NAME &&
+    process.env.CLOUDINARY_API_KEY &&
+    process.env.CLOUDINARY_API_SECRET
+  );
+  
+  res.json({
+    configured: hasConfig,
+    cloudName: process.env.CLOUDINARY_CLOUD_NAME ? 'Set' : 'Missing',
+    apiKey: process.env.CLOUDINARY_API_KEY ? 'Set' : 'Missing',
+    apiSecret: process.env.CLOUDINARY_API_SECRET ? 'Set' : 'Missing',
+  });
+});
+
+// All routes below require authentication
 router.use(verifyToken);
 
 // Get nearby delivery requests

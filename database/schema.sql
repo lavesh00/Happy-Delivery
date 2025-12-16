@@ -4,10 +4,10 @@
 -- Enable UUID extension
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
--- Enable PostGIS for geolocation queries (optional but recommended)
-CREATE EXTENSION IF NOT EXISTS "postgis";
+-- Enable PostGIS for geolocation queries (optional - comment out if not available)
+-- CREATE EXTENSION IF NOT EXISTS "postgis";
 
--- Users table
+-- Users table (created first, foreign keys to deliveries added later)
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   email TEXT UNIQUE NOT NULL,
@@ -16,8 +16,8 @@ CREATE TABLE IF NOT EXISTS users (
   current_location_lat DECIMAL(10, 8),
   current_location_lng DECIMAL(11, 8),
   is_available BOOLEAN DEFAULT false,
-  active_delivery_id UUID REFERENCES deliveries(id) ON DELETE SET NULL,
-  active_sender_id UUID REFERENCES deliveries(id) ON DELETE SET NULL,
+  active_delivery_id UUID, -- Foreign key added after deliveries table is created
+  active_sender_id UUID, -- Foreign key added after deliveries table is created
   reward_points INTEGER DEFAULT 0,
   total_deliveries INTEGER DEFAULT 0,
   total_requests INTEGER DEFAULT 0,
@@ -105,7 +105,8 @@ CREATE INDEX IF NOT EXISTS idx_users_is_available ON users(is_available);
 CREATE INDEX IF NOT EXISTS idx_deliveries_sender_id ON deliveries(sender_id);
 CREATE INDEX IF NOT EXISTS idx_deliveries_partner_id ON deliveries(delivery_partner_id);
 CREATE INDEX IF NOT EXISTS idx_deliveries_status ON deliveries(status);
-CREATE INDEX IF NOT EXISTS idx_deliveries_location ON deliveries USING GIST (point(source_lng, source_lat));
+-- Spatial index (requires PostGIS - comment out if PostGIS is not enabled)
+-- CREATE INDEX IF NOT EXISTS idx_deliveries_location ON deliveries USING GIST (point(source_lng, source_lat));
 CREATE INDEX IF NOT EXISTS idx_chats_delivery_id ON chats(delivery_id);
 CREATE INDEX IF NOT EXISTS idx_messages_chat_id ON messages(chat_id);
 CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at);
@@ -193,6 +194,15 @@ CREATE TRIGGER update_deliveries_updated_at BEFORE UPDATE ON deliveries
 
 CREATE TRIGGER update_chats_updated_at BEFORE UPDATE ON chats
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+-- Add foreign key constraints to users table (after deliveries table exists)
+ALTER TABLE users
+  ADD CONSTRAINT fk_users_active_delivery_id 
+  FOREIGN KEY (active_delivery_id) REFERENCES deliveries(id) ON DELETE SET NULL;
+
+ALTER TABLE users
+  ADD CONSTRAINT fk_users_active_sender_id 
+  FOREIGN KEY (active_sender_id) REFERENCES deliveries(id) ON DELETE SET NULL;
 
 -- Storage Bucket Setup (Run in Supabase Dashboard → Storage)
 -- 1. Go to Storage in Supabase Dashboard

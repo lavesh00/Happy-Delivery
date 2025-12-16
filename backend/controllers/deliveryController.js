@@ -1,5 +1,13 @@
-const { db, storage } = require('../utils/firebase');
+const { db } = require('../utils/firebase');
 const { isWithinRadius } = require('../utils/distance');
+const cloudinary = require('cloudinary').v2;
+
+// Configure Cloudinary (free image storage)
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
+});
 
 // Get nearby delivery requests for delivery partners
 const getNearbyDeliveries = async (req, res) => {
@@ -293,18 +301,28 @@ const uploadImage = async (req, res) => {
       return res.status(400).json({ error: 'Missing deliveryId or type' });
     }
 
-    const bucket = storage.bucket();
-    const fileName = `deliveries/${deliveryId}/${type}_${Date.now()}.jpg`;
-    const fileUpload = bucket.file(fileName);
+    if (!process.env.CLOUDINARY_CLOUD_NAME) {
+      return res.status(500).json({ error: 'Image storage is not configured on the server' });
+    }
 
-    await fileUpload.save(file.buffer, {
-      metadata: { contentType: file.mimetype },
-      public: true,
+    // Upload to Cloudinary using upload_stream (works with memory storage)
+    const uploadResult = await new Promise((resolve, reject) => {
+      const stream = cloudinary.uploader.upload_stream(
+        {
+          folder: `happy-delivery/${deliveryId}`,
+          resource_type: 'image',
+          public_id: `${type}_${Date.now()}`,
+        },
+        (error, result) => {
+          if (error) return reject(error);
+          return resolve(result);
+        }
+      );
+
+      stream.end(file.buffer);
     });
 
-    const publicUrl = `https://storage.googleapis.com/${bucket.name}/${fileName}`;
-
-    return res.json({ imageUrl: publicUrl });
+    return res.json({ imageUrl: uploadResult.secure_url });
   } catch (error) {
     console.error('Error uploading image:', error);
     return res.status(500).json({ error: 'Failed to upload image' });

@@ -215,9 +215,16 @@ CREATE TRIGGER update_chats_updated_at BEFORE UPDATE ON chats
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 -- Add foreign key constraints to users table (after deliveries table exists)
+-- Drop if exists to avoid errors on re-run
+ALTER TABLE users
+  DROP CONSTRAINT IF EXISTS fk_users_active_delivery_id;
+
 ALTER TABLE users
   ADD CONSTRAINT fk_users_active_delivery_id 
   FOREIGN KEY (active_delivery_id) REFERENCES deliveries(id) ON DELETE SET NULL;
+
+ALTER TABLE users
+  DROP CONSTRAINT IF EXISTS fk_users_active_sender_id;
 
 ALTER TABLE users
   ADD CONSTRAINT fk_users_active_sender_id 

@@ -11,19 +11,10 @@ const {
   uploadImage,
 } = require('../controllers/deliveryController');
 
-// Configure multer for image uploads
+// Multer setup for in-memory image uploads
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 5 * 1024 * 1024, // 5MB limit
-  },
-  fileFilter: (req, file, cb) => {
-    if (file.mimetype.startsWith('image/')) {
-      cb(null, true);
-    } else {
-      cb(new Error('Only image files are allowed'));
-    }
-  },
+  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
 });
 
 // All routes require authentication
@@ -38,14 +29,14 @@ router.get('/:id', getDeliveryById);
 // Accept a delivery request
 router.put('/:id/accept', acceptDelivery);
 
+// Upload image for a delivery (item verification or delivery proof)
+router.post('/upload-image', upload.single('image'), uploadImage);
+
 // Cancel a delivery
 router.put('/:id/cancel', cancelDelivery);
 
 // Get user's deliveries
 router.get('/user/:userId', getUserDeliveries);
-
-// Upload image (item or delivery proof)
-router.post('/upload-image', upload.single('image'), uploadImage);
 
 module.exports = router;
 

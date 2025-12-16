@@ -1,4 +1,4 @@
-const { db } = require('../utils/firebase');
+const { db, storage } = require('../utils/firebase');
 const { isWithinRadius } = require('../utils/distance');
 
 // Get nearby delivery requests for delivery partners
@@ -279,7 +279,7 @@ const getUserDeliveries = async (req, res) => {
   }
 };
 
-// Upload image (item or delivery proof)
+// Upload image (item verification or delivery proof)
 const uploadImage = async (req, res) => {
   try {
     const { deliveryId, type } = req.body;
@@ -293,32 +293,21 @@ const uploadImage = async (req, res) => {
       return res.status(400).json({ error: 'Missing deliveryId or type' });
     }
 
-    // Upload to Firebase Storage
     const bucket = storage.bucket();
     const fileName = `deliveries/${deliveryId}/${type}_${Date.now()}.jpg`;
     const fileUpload = bucket.file(fileName);
 
     await fileUpload.save(file.buffer, {
-      metadata: {
-        contentType: file.mimetype,
-      },
+      metadata: { contentType: file.mimetype },
+      public: true,
     });
 
-    // Make file publicly accessible
-    await fileUpload.makePublic();
+    const publicUrl = `https://storage.googleapis.com/${bucket.name}/${fileName}`;
 
-    const imageUrl = `https://storage.googleapis.com/${bucket.name}/${fileName}`;
-
-    res.json({
-      imageUrl,
-      message: 'Image uploaded successfully',
-    });
+    return res.json({ imageUrl: publicUrl });
   } catch (error) {
     console.error('Error uploading image:', error);
-    res.status(500).json({
-      error: 'Failed to upload image',
-      details: error.message,
-    });
+    return res.status(500).json({ error: 'Failed to upload image' });
   }
 };
 

@@ -237,39 +237,6 @@ Add environment variables in Vercel Dashboard:
 4. **Add Firebase Authorized Domain:**
 Go to Firebase Console → Authentication → Settings → Authorized domains → Add your Vercel domain
 
-## Production Status
-
-✅ **Frontend**: Deployed on Vercel  
-✅ **Backend**: Deployed on Vercel  
-✅ **Database**: Firebase Firestore  
-✅ **Storage**: Firebase Storage  
-✅ **Auth**: Firebase Authentication  
-✅ **Maps**: Leaflet + OpenStreetMap  
-✅ **Real-time**: Polling (10s intervals to save Firebase quota)  
-
-### Completed Features
-
-✅ User Authentication (Login/Signup)  
-✅ Dual Role System (Sender & Delivery Partner)  
-✅ Delivery Request Creation  
-✅ Nearby Delivery Matching  
-✅ Active Delivery Tracking  
-✅ Item Verification with Photos  
-✅ Delivery Completion with Photos  
-✅ Real-time Chat between Sender & Partner  
-✅ Payment Negotiation in Chat  
-✅ Cancellation Mechanisms  
-✅ Rewards & Profile Pages  
-✅ Responsive Design (Mobile/Tablet/Desktop)  
-
-### Auto-Deployment Setup
-
-Connect GitHub to Vercel for auto-deployment:
-1. Import repository twice on Vercel
-2. First: Root Directory = `frontend` (Frontend)
-3. Second: Root Directory = `backend` (Backend)
-4. Every push to `main` auto-deploys both!
-
 ## Contributing
 
 This is a solo developer project built with AI assistance (Cursor).
@@ -280,7 +247,5 @@ Proprietary - All rights reserved
 
 ## Contact
 
-GitHub: https://github.com/lavesh00/Happy-Delivery  
-Live Frontend: https://happy-delivery-frontend.vercel.app  
-Live Backend: https://happy-delivery-backend.vercel.app
+GitHub: https://github.com/lavesh00/Happy-Delivery
 

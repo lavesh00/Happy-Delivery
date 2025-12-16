@@ -319,6 +319,8 @@ const uploadImage = async (req, res) => {
       cloudName: process.env.CLOUDINARY_CLOUD_NAME,
       fileSize: file.buffer.length,
       mimetype: file.mimetype,
+      deliveryId,
+      type,
     });
 
     // Upload to Cloudinary using data URI (simpler and more reliable)

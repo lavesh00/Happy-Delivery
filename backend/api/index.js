@@ -39,10 +39,18 @@ app.use((req, res, next) => {
 
 // Health check endpoint
 app.get('/health', (req, res) => {
+  const firebaseConfigured = !!(
+    process.env.FIREBASE_PROJECT_ID &&
+    process.env.FIREBASE_PRIVATE_KEY &&
+    process.env.FIREBASE_CLIENT_EMAIL
+  );
+  
   res.json({
     status: 'ok',
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
+    firebase: firebaseConfigured ? 'configured' : 'missing credentials',
+    cloudinary: process.env.CLOUDINARY_CLOUD_NAME ? 'configured' : 'missing credentials',
   });
 });
 

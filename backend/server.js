@@ -7,8 +7,8 @@ const { Server } = require('socket.io');
 // Load environment variables
 dotenv.config();
 
-// Import Firebase
-require('./utils/firebase');
+// Import Supabase
+require('./utils/supabase');
 
 // Create Express app
 const app = express();
@@ -77,7 +77,7 @@ app.use('/api/deliveries', deliveryRoutes);
 // Import socket handlers
 const { handleDeliverySocket } = require('./socket/deliverySocket');
 const { handleChatSocket } = require('./socket/chatSocket');
-const { auth } = require('./utils/firebase');
+const { verifyToken } = require('./utils/supabase');
 
 // Socket.IO connection handler with authentication
 io.on('connection', async (socket) => {
@@ -87,10 +87,11 @@ io.on('connection', async (socket) => {
   try {
     const token = socket.handshake.auth.token;
     if (token) {
-      const decodedToken = await auth.verifyIdToken(token);
+      const user = await verifyToken(token);
       socket.user = {
-        uid: decodedToken.uid,
-        email: decodedToken.email,
+        uid: user.id,
+        id: user.id,
+        email: user.email,
       };
       console.log('Socket authenticated for user:', socket.user.uid);
     } else {

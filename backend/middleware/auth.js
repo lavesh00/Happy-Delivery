@@ -1,6 +1,6 @@
-const { auth } = require('../utils/firebase');
+const { verifyToken: verifySupabaseToken } = require('../utils/supabase');
 
-// Middleware to verify Firebase ID token
+// Middleware to verify Supabase JWT token
 const verifyToken = async (req, res, next) => {
   // Skip authentication for OPTIONS requests (CORS preflight)
   if (req.method === 'OPTIONS') {
@@ -18,13 +18,14 @@ const verifyToken = async (req, res, next) => {
 
     const token = authHeader.split('Bearer ')[1];
 
-    // Verify the token with Firebase Admin
-    const decodedToken = await auth.verifyIdToken(token);
+    // Verify the token with Supabase
+    const user = await verifySupabaseToken(token);
     
     // Attach user info to request
     req.user = {
-      uid: decodedToken.uid,
-      email: decodedToken.email,
+      uid: user.id,
+      id: user.id,
+      email: user.email,
     };
 
     next();

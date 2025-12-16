@@ -1,4 +1,4 @@
-const { db } = require('../utils/firebase');
+const { supabase } = require('../utils/supabase');
 const { isWithinRadius } = require('../utils/distance');
 const cloudinary = require('cloudinary').v2;
 
@@ -25,16 +25,18 @@ const getNearbyDeliveries = async (req, res) => {
     const radiusKm = parseFloat(radius);
 
     // Get all pending deliveries
-    const deliveriesRef = db.collection('deliveries');
-    const snapshot = await deliveriesRef.where('status', '==', 'pending').get();
+    const { data: deliveries, error } = await supabase
+      .from('deliveries')
+      .select('*')
+      .eq('status', 'pending')
+      .is('delivery_partner_id', null);
+
+    if (error) throw error;
 
     const nearbyDeliveries = [];
-    snapshot.forEach(doc => {
-      const delivery = { id: doc.id, ...doc.data() };
-      const source = delivery.sourceLocation;
-      
+    deliveries.forEach(delivery => {
       // Check if delivery is within radius
-      if (isWithinRadius(latitude, longitude, source.lat, source.lng, radiusKm)) {
+      if (isWithinRadius(latitude, longitude, delivery.source_lat, delivery.source_lng, radiusKm)) {
         nearbyDeliveries.push(delivery);
       }
     });

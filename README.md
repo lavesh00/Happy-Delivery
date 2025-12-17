@@ -27,13 +27,13 @@ One user can be both a sender and a delivery partner - no need to switch account
 - Node.js with Express.js
 - Socket.io for real-time communication
 - Multer for image uploads
-- Firebase Admin SDK
+- Supabase Admin SDK
 
 ### Database & Services
-- Firebase Firestore (database)
-- Firebase Authentication
-- Firebase Storage (images)
-- Firebase Cloud Messaging (notifications)
+- Supabase PostgreSQL (database)
+- Supabase Authentication
+- Supabase Storage (images)
+- Supabase Real-time subscriptions
 
 ### Maps
 - Leaflet.js with OpenStreetMap tiles (free)
@@ -62,6 +62,8 @@ Happy-Delivery/
 │   ├── socket/          # Socket.io handlers
 │   ├── middleware/      # Custom middleware
 │   └── server.js        # Entry point
+├── database/            # Database schema
+│   └── schema.sql       # PostgreSQL schema
 ├── README.md
 ├── workflow.md
 └── architecture.md
@@ -72,7 +74,7 @@ Happy-Delivery/
 ### Prerequisites
 - Node.js (v16 or higher)
 - npm or yarn
-- Firebase account
+- Supabase account
 - Git
 
 ### Frontend Setup
@@ -87,14 +89,10 @@ cd frontend
 npm install
 ```
 
-3. Create `.env` file with Firebase configuration:
+3. Create `.env` file with Supabase configuration:
 ```
-REACT_APP_FIREBASE_API_KEY=your_api_key
-REACT_APP_FIREBASE_AUTH_DOMAIN=your_auth_domain
-REACT_APP_FIREBASE_PROJECT_ID=your_project_id
-REACT_APP_FIREBASE_STORAGE_BUCKET=your_storage_bucket
-REACT_APP_FIREBASE_MESSAGING_SENDER_ID=your_sender_id
-REACT_APP_FIREBASE_APP_ID=your_app_id
+REACT_APP_SUPABASE_URL=your_supabase_url
+REACT_APP_SUPABASE_ANON_KEY=your_supabase_anon_key
 REACT_APP_BACKEND_URL=http://localhost:5000
 ```
 
@@ -120,19 +118,25 @@ npm install
 3. Create `.env` file:
 ```
 PORT=5000
-FIREBASE_PROJECT_ID=your_project_id
-FIREBASE_PRIVATE_KEY=your_private_key
-FIREBASE_CLIENT_EMAIL=your_client_email
+SUPABASE_URL=your_supabase_url
+SUPABASE_ANON_KEY=your_supabase_anon_key
+SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
 ```
 
-4. Place Firebase service account JSON file in backend root
-
-5. Start server:
+4. Start server:
 ```bash
 npm start
 ```
 
 Backend runs on `http://localhost:5000`
+
+### Database Setup
+
+1. Go to Supabase Dashboard
+2. Navigate to SQL Editor
+3. Run the SQL script from `database/schema.sql`
+4. Create storage bucket named `delivery-images` in Storage section
+5. Configure bucket policies as specified in schema.sql
 
 ## Features
 
@@ -180,12 +184,24 @@ cd frontend
 vercel --prod
 ```
 
-### Backend Deployment (Render)
+### Backend Deployment (Vercel)
 
-1. Push code to GitHub
-2. Connect Render to repository
-3. Configure environment variables
-4. Deploy
+1. Install Vercel CLI:
+```bash
+npm i -g vercel
+```
+
+2. Deploy:
+```bash
+cd backend
+vercel --prod
+```
+
+3. Configure environment variables in Vercel Dashboard:
+- `SUPABASE_URL`
+- `SUPABASE_ANON_KEY`
+- `SUPABASE_SERVICE_ROLE_KEY`
+- `PORT=5000`
 
 ## Testing
 
@@ -204,48 +220,12 @@ See `workflow.md` for complete API documentation.
 
 See `architecture.md` for detailed system design and database schema.
 
-## Deployment to Vercel
-
-### Quick Deploy Steps:
-
-1. **Install Vercel CLI:**
-```bash
-npm install -g vercel
-vercel login
-```
-
-2. **Deploy Backend:**
-```bash
-cd backend
-vercel --prod
-```
-Add environment variables in Vercel Dashboard:
-- `FIREBASE_PROJECT_ID`
-- `FIREBASE_PRIVATE_KEY`
-- `FIREBASE_CLIENT_EMAIL`
-- `PORT=5000`
-
-3. **Deploy Frontend:**
-```bash
-cd frontend
-vercel --prod
-```
-Add environment variables in Vercel Dashboard:
-- `REACT_APP_BACKEND_URL` (your backend URL)
-- All Firebase config variables
-
-4. **Add Firebase Authorized Domain:**
-Go to Firebase Console → Authentication → Settings → Authorized domains → Add your Vercel domain
-
-## Contributing
-
-This is a solo developer project built with AI assistance (Cursor).
-
 ## License
 
 Proprietary - All rights reserved
 
-## Contact
+## Developer
 
-GitHub: https://github.com/lavesh00/Happy-Delivery
-
+**Lavesh Patil**
+- Email: lavesh.patil@zohomail.in
+- GitHub: https://github.com/lavesh00/Happy-Delivery

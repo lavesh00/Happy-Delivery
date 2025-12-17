@@ -52,3 +52,4 @@ FROM pg_policies
 WHERE tablename IN ('users', 'deliveries')
 ORDER BY tablename, policyname;
 
+

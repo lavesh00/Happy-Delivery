@@ -139,14 +139,14 @@ const acceptDelivery = async (req, res) => {
 
     if (chatError) throw chatError;
 
-    // Add system message
+    // Add system message (use sender_id as sender_id for system messages - required by schema)
     await supabase
       .from('messages')
       .insert({
         chat_id: chat.id,
-        sender_id: 'system',
+        sender_id: delivery.sender_id, // Use sender's ID (required by schema, but marked as system)
         content: `Payment for this delivery: Rs. ${delivery.delivery_amount}. This is the initial amount. You can discuss and negotiate directly. The platform does not handle payments - settle directly after delivery.`,
-        is_system: true,
+        is_system: true, // Mark as system message
       });
 
     res.json({

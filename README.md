@@ -222,7 +222,26 @@ See `architecture.md` for detailed system design and database schema.
 
 ## License
 
-Proprietary - All rights reserved
+Copyright (c) 2024 Lavesh Patil. All rights reserved.
+
+### Terms and Conditions
+
+This software and associated documentation files (the "Software") are the proprietary and confidential property of Lavesh Patil. Unauthorized copying, modification, distribution, or use of this Software, via any medium, is strictly prohibited.
+
+**PROHIBITED ACTIONS:**
+- Copying, reproducing, or duplicating any part of the source code
+- Copying, reproducing, or duplicating the system architecture, design patterns, or database schema
+- Using the Software or any portion thereof in any commercial or non-commercial project
+- Reverse engineering, decompiling, or disassembling the Software
+- Creating derivative works based on the Software
+- Removing or altering any copyright notices or proprietary markings
+
+**PERMISSIONS:**
+- Viewing the source code for educational purposes only
+- Forking the repository for personal reference (not for use in other projects)
+
+**ENFORCEMENT:**
+Violation of these terms may result in legal action. If you wish to use any part of this Software, please contact the developer for licensing information.
 
 ## Developer
 

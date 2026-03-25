@@ -29,8 +29,9 @@ const getNearbyDeliveries = async (req, res) => {
     const longitude = parseFloat(lng);
     const radiusKm = parseFloat(radius);
 
-    // Get all pending deliveries using the RLS-enforced user client
-    const { data: deliveries, error } = await req.supabase
+    // Use admin client: partners need cross-user visibility of all pending deliveries.
+    // User is already authenticated above via verifyToken middleware.
+    const { data: deliveries, error } = await supabaseAdmin
       .from('deliveries')
       .select('*')
       .eq('status', 'pending')

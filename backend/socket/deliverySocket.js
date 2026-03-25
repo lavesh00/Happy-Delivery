@@ -1,68 +1,74 @@
-const { supabase } = require('../utils/supabase');
-const { isWithinRadius } = require('../utils/distance');
+const { supabaseAdmin, createUserClient } = require('../utils/supabase');
+const { calculateDistance } = require('../utils/distance');
+const logger = require('../utils/logger');
+
+const MAX_DELIVERY_RADIUS_KM = parseFloat(process.env.MAX_DELIVERY_RADIUS_KM) || 10;
 
 // Handle delivery-related socket events
 const handleDeliverySocket = (io, socket) => {
-  console.log('Delivery socket handler initialized for:', socket.id);
+  // socket.user is guaranteed to exist here — server.js disconnects unauthenticated sockets
+  // before this handler is ever called.
+  const userClient = createUserClient(socket.user.token);
 
-  // User joins their personal room
-  if (socket.user) {
-    socket.join(`user:${socket.user.id}`);
-    console.log(`User ${socket.user.id} joined their room`);
-  }
+  socket.join(`user:${socket.user.id}`);
+  logger.info(`User ${socket.user.id} joined their room`, { socketId: socket.id });
 
   // Join a delivery room
   socket.on('join-delivery', ({ deliveryId }) => {
-    if (!deliveryId) return;
-    
+    if (!socket.user || !deliveryId) return;
     socket.join(`delivery:${deliveryId}`);
-    console.log(`Socket ${socket.id} joined delivery:${deliveryId}`);
+    logger.info(`Socket joined delivery room`, { socketId: socket.id, deliveryId });
   });
 
   // Leave a delivery room
   socket.on('leave-delivery', ({ deliveryId }) => {
-    if (!deliveryId) return;
-    
+    if (!socket.user || !deliveryId) return;
     socket.leave(`delivery:${deliveryId}`);
-    console.log(`Socket ${socket.id} left delivery:${deliveryId}`);
+    logger.info(`Socket left delivery room`, { socketId: socket.id, deliveryId });
   });
 
   // Location update from delivery partner
   socket.on('location-update', async ({ deliveryId, lat, lng }) => {
     if (!socket.user || !deliveryId) return;
 
+    // Validate coordinate bounds
+    const parsedLat = parseFloat(lat);
+    const parsedLng = parseFloat(lng);
+    if (
+      isNaN(parsedLat) || parsedLat < -90 || parsedLat > 90 ||
+      isNaN(parsedLng) || parsedLng < -180 || parsedLng > 180
+    ) {
+      return; // Silently drop invalid coordinates
+    }
+
     try {
-      // Update user location in database
-      await supabase
+      await userClient
         .from('users')
         .update({
-          current_location_lat: lat,
-          current_location_lng: lng,
+          current_location_lat: parsedLat,
+          current_location_lng: parsedLng,
           updated_at: new Date().toISOString(),
         })
         .eq('id', socket.user.id);
 
-      // Broadcast location to delivery room (sender can see)
       io.to(`delivery:${deliveryId}`).emit('location-updated', {
         deliveryId,
         partnerId: socket.user.id,
-        location: { lat, lng },
+        location: { lat: parsedLat, lng: parsedLng },
         timestamp: new Date(),
       });
-
-      console.log(`Location updated for delivery ${deliveryId}`);
     } catch (error) {
-      console.error('Error updating location:', error);
+      logger.error('Error updating location', { error: error.message, deliveryId });
     }
   });
 
-  // Notify when delivery is created
+  // Notify when a delivery is created — find and alert nearby available partners
   socket.on('delivery-created', async ({ deliveryId, sourceLocation }) => {
-    if (!deliveryId || !sourceLocation) return;
+    if (!socket.user || !deliveryId || !sourceLocation) return;
 
     try {
-      // Get delivery details
-      const { data: delivery, error } = await supabase
+      // Verify the delivery exists and belongs to the requesting user (via user client = RLS)
+      const { data: delivery, error } = await userClient
         .from('deliveries')
         .select('*')
         .eq('id', deliveryId)
@@ -70,10 +76,10 @@ const handleDeliverySocket = (io, socket) => {
 
       if (error || !delivery) return;
 
-      // Find available delivery partners nearby
-      const { data: users, error: usersError } = await supabase
+      // Use admin client to find nearby available partners across all users
+      const { data: users, error: usersError } = await supabaseAdmin
         .from('users')
-        .select('*')
+        .select('id, current_location_lat, current_location_lng')
         .eq('is_available', true);
 
       if (usersError) throw usersError;
@@ -81,20 +87,18 @@ const handleDeliverySocket = (io, socket) => {
       const nearbyPartners = [];
       users.forEach(user => {
         if (user.current_location_lat && user.current_location_lng) {
-          const distance = isWithinRadius(
+          const distanceKm = calculateDistance(
             sourceLocation.lat,
             sourceLocation.lng,
             user.current_location_lat,
-            user.current_location_lng,
-            10 // 10 km radius
+            user.current_location_lng
           );
-          if (distance) {
+          if (distanceKm <= MAX_DELIVERY_RADIUS_KM) {
             nearbyPartners.push(user.id);
           }
         }
       });
 
-      // Notify nearby partners
       nearbyPartners.forEach(userId => {
         io.to(`user:${userId}`).emit('delivery-available', {
           delivery,
@@ -102,18 +106,20 @@ const handleDeliverySocket = (io, socket) => {
         });
       });
 
-      console.log(`Notified ${nearbyPartners.length} partners about delivery ${deliveryId}`);
+      logger.info(`Notified nearby partners about delivery`, {
+        deliveryId,
+        partnerCount: nearbyPartners.length,
+      });
     } catch (error) {
-      console.error('Error notifying partners:', error);
+      logger.error('Error notifying partners', { error: error.message, deliveryId });
     }
   });
 
   // Notify when delivery is accepted
   socket.on('delivery-accepted', async ({ deliveryId, senderId, partnerId }) => {
-    if (!deliveryId) return;
+    if (!socket.user || !deliveryId) return;
 
     try {
-      // Notify sender
       io.to(`user:${senderId}`).emit('delivery-accepted', {
         deliveryId,
         partnerId,
@@ -121,25 +127,23 @@ const handleDeliverySocket = (io, socket) => {
         timestamp: new Date(),
       });
 
-      // Notify partner
       io.to(`user:${partnerId}`).emit('delivery-accepted-confirm', {
         deliveryId,
         message: 'You have successfully accepted the delivery',
         timestamp: new Date(),
       });
 
-      console.log(`Delivery ${deliveryId} accepted notification sent`);
+      logger.info(`Delivery accepted notification sent`, { deliveryId });
     } catch (error) {
-      console.error('Error sending acceptance notification:', error);
+      logger.error('Error sending acceptance notification', { error: error.message, deliveryId });
     }
   });
 
   // Notify when delivery is cancelled
   socket.on('delivery-cancelled', async ({ deliveryId, cancelledBy, reason }) => {
-    if (!deliveryId) return;
+    if (!socket.user || !deliveryId) return;
 
     try {
-      // Broadcast to delivery room
       io.to(`delivery:${deliveryId}`).emit('delivery-cancelled', {
         deliveryId,
         cancelledBy,
@@ -148,15 +152,15 @@ const handleDeliverySocket = (io, socket) => {
         timestamp: new Date(),
       });
 
-      console.log(`Delivery ${deliveryId} cancellation notification sent`);
+      logger.info(`Delivery cancellation notification sent`, { deliveryId });
     } catch (error) {
-      console.error('Error sending cancellation notification:', error);
+      logger.error('Error sending cancellation notification', { error: error.message, deliveryId });
     }
   });
 
   // Notify when item verification happens
   socket.on('item-verified', async ({ deliveryId, verified }) => {
-    if (!deliveryId) return;
+    if (!socket.user || !deliveryId) return;
 
     try {
       io.to(`delivery:${deliveryId}`).emit('item-verified', {
@@ -166,15 +170,15 @@ const handleDeliverySocket = (io, socket) => {
         timestamp: new Date(),
       });
 
-      console.log(`Item verification for ${deliveryId}: ${verified}`);
+      logger.info(`Item verification notification sent`, { deliveryId, verified });
     } catch (error) {
-      console.error('Error sending verification notification:', error);
+      logger.error('Error sending verification notification', { error: error.message, deliveryId });
     }
   });
 
   // Notify when delivery is marked as delivered
   socket.on('delivery-marked-delivered', async ({ deliveryId, senderId }) => {
-    if (!deliveryId || !senderId) return;
+    if (!socket.user || !deliveryId || !senderId) return;
 
     try {
       io.to(`user:${senderId}`).emit('delivery-marked-delivered', {
@@ -183,18 +187,17 @@ const handleDeliverySocket = (io, socket) => {
         timestamp: new Date(),
       });
 
-      console.log(`Delivery marked notification sent for ${deliveryId}`);
+      logger.info(`Delivery marked-delivered notification sent`, { deliveryId });
     } catch (error) {
-      console.error('Error sending delivered notification:', error);
+      logger.error('Error sending delivered notification', { error: error.message, deliveryId });
     }
   });
 
   // Notify when delivery is completed
   socket.on('delivery-completed', async ({ deliveryId, senderId, partnerId }) => {
-    if (!deliveryId) return;
+    if (!socket.user || !deliveryId) return;
 
     try {
-      // Notify both parties
       io.to(`user:${senderId}`).emit('delivery-completed', {
         deliveryId,
         message: 'Delivery completed successfully!',
@@ -207,15 +210,14 @@ const handleDeliverySocket = (io, socket) => {
         timestamp: new Date(),
       });
 
-      console.log(`Delivery ${deliveryId} completion notification sent`);
+      logger.info(`Delivery completion notification sent`, { deliveryId });
     } catch (error) {
-      console.error('Error sending completion notification:', error);
+      logger.error('Error sending completion notification', { error: error.message, deliveryId });
     }
   });
 
-  // Handle disconnection
   socket.on('disconnect', () => {
-    console.log('User disconnected:', socket.id);
+    logger.info(`User disconnected`, { socketId: socket.id, userId: socket.user.id });
   });
 };
 

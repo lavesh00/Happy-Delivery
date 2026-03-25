@@ -1,4 +1,5 @@
-const { verifyToken: verifySupabaseToken } = require('../utils/supabase');
+const { verifyToken: verifySupabaseToken, createUserClient } = require('../utils/supabase');
+const logger = require('../utils/logger');
 
 // Middleware to verify Supabase JWT token
 const verifyToken = async (req, res, next) => {
@@ -20,7 +21,7 @@ const verifyToken = async (req, res, next) => {
 
     // Verify the token with Supabase
     const user = await verifySupabaseToken(token);
-    
+
     // Attach user info to request
     req.user = {
       uid: user.id,
@@ -28,9 +29,13 @@ const verifyToken = async (req, res, next) => {
       email: user.email,
     };
 
+    // Attach a user-scoped Supabase client so all downstream queries
+    // operate as this user and respect Row-Level Security policies.
+    req.supabase = createUserClient(token);
+
     next();
   } catch (error) {
-    console.error('Token verification error:', error);
+    logger.error('Token verification error', { error: error.message });
     return res.status(401).json({
       error: 'Unauthorized - Invalid token',
     });

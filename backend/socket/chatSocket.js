@@ -1,16 +1,17 @@
-const { supabase } = require('../utils/supabase');
+const { createUserClient } = require('../utils/supabase');
+const logger = require('../utils/logger');
 
-// Handle chat-related socket events
-// Note: Chat messages are now handled via Supabase real-time subscriptions in the frontend
-// This socket handler is kept for typing indicators and other real-time features
+// Handle chat-related socket events.
+// Note: Chat messages themselves are handled via Supabase real-time subscriptions
+// in the frontend. This handler covers typing indicators and amount negotiation.
 const handleChatSocket = (io, socket) => {
-  console.log('Chat socket handler initialized for:', socket.id);
+  // socket.user is guaranteed to exist — server.js disconnects unauthenticated sockets first.
+  const userClient = createUserClient(socket.user.token);
 
   // Typing indicator
   socket.on('typing', ({ deliveryId, isTyping }) => {
     if (!socket.user || !deliveryId) return;
 
-    // Broadcast typing status to others in the room (exclude sender)
     socket.to(`delivery:${deliveryId}`).emit('user-typing', {
       deliveryId,
       userId: socket.user.id,
@@ -18,70 +19,71 @@ const handleChatSocket = (io, socket) => {
     });
   });
 
-  // Pin amount (kept for real-time updates)
+  // Pin a negotiated amount on the chat
   socket.on('pin-amount', async ({ deliveryId, amount }) => {
-    if (!socket.user || !deliveryId || !amount) return;
+    if (!socket.user || !deliveryId) return;
+
+    const parsedAmount = parseFloat(amount);
+    if (isNaN(parsedAmount) || parsedAmount <= 0 || parsedAmount > 1000000) {
+      socket.emit('error', { message: 'Invalid amount value' });
+      return;
+    }
 
     try {
-      // Get chat by delivery ID
-      const { data: chat, error } = await supabase
+      const { data: chat, error } = await userClient
         .from('chats')
-        .select('*')
+        .select('id')
         .eq('delivery_id', deliveryId)
         .single();
 
       if (error || !chat) return;
 
-      await supabase
+      await userClient
         .from('chats')
         .update({
-          agreed_amount: parseFloat(amount),
+          agreed_amount: parsedAmount,
           updated_at: new Date().toISOString(),
         })
         .eq('id', chat.id);
 
-      // Broadcast to delivery room
       io.to(`delivery:${deliveryId}`).emit('amount-pinned', {
         deliveryId,
-        amount: parseFloat(amount),
+        amount: parsedAmount,
         pinnedBy: socket.user.id,
       });
 
-      console.log(`Amount pinned in delivery ${deliveryId}: ${amount}`);
+      logger.info(`Amount pinned`, { deliveryId, amount: parsedAmount });
     } catch (error) {
-      console.error('Error pinning amount:', error);
+      logger.error('Error pinning amount', { error: error.message, deliveryId });
     }
   });
 
-  // Confirm amount (kept for real-time updates)
+  // Confirm the agreed amount
   socket.on('confirm-amount', async ({ deliveryId }) => {
     if (!socket.user || !deliveryId) return;
 
     try {
-      // Get chat by delivery ID
-      const { data: chat, error } = await supabase
+      const { data: chat, error } = await userClient
         .from('chats')
-        .select('*')
+        .select('id, agreed_amount')
         .eq('delivery_id', deliveryId)
         .single();
 
       if (error || !chat || !chat.agreed_amount) return;
 
-      // Broadcast to delivery room
       io.to(`delivery:${deliveryId}`).emit('amount-confirmed', {
         deliveryId,
         amount: chat.agreed_amount,
       });
 
-      console.log(`Amount confirmed in delivery ${deliveryId}`);
+      logger.info(`Amount confirmed`, { deliveryId, amount: chat.agreed_amount });
     } catch (error) {
-      console.error('Error confirming amount:', error);
+      logger.error('Error confirming amount', { error: error.message, deliveryId });
     }
   });
 
-  // Handle disconnection
   socket.on('disconnect', () => {
-    console.log('Chat user disconnected:', socket.id);
+    logger.info(`Chat user disconnected`, { socketId: socket.id });
   });
 };
 

@@ -1,722 +1,286 @@
 # Happy Delivery - System Architecture
 
-## System Overview
+## Overview
 
-Happy Delivery is a peer-to-peer delivery platform built with a modern web architecture using React for the frontend, Node.js/Express for the backend, and Firebase for cloud services.
+Happy Delivery is a real-time peer-to-peer delivery platform. Any user can act as a sender (requesting a delivery) or a delivery partner (fulfilling requests). The system uses a dual-role model where role switching is seamless within a single account.
 
-## Architecture Diagram
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                         Client Layer                         │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐  │
-│  │   React App  │  │  Socket.io   │  │   Leaflet.js     │  │
-│  │   (Browser)  │  │   Client     │  │  (OpenStreetMap) │  │
-│  └──────────────┘  └──────────────┘  └──────────────────┘  │
-└─────────────────────────────────────────────────────────────┘
-                              │
-                              │ HTTPS / WebSocket
-                              ↓
-┌─────────────────────────────────────────────────────────────┐
-│                         Server Layer                         │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐  │
-│  │   Express    │  │  Socket.io   │  │  Firebase Admin  │  │
-│  │   REST API   │  │   Server     │  │      SDK         │  │
-│  └──────────────┘  └──────────────┘  └──────────────────┘  │
-└─────────────────────────────────────────────────────────────┘
-                              │
-                              ↓
-┌─────────────────────────────────────────────────────────────┐
-│                      Firebase Services                       │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐  │
-│  │  Firestore   │  │    Auth      │  │    Storage       │  │
-│  │  (Database)  │  │              │  │    (Images)      │  │
-│  └──────────────┘  └──────────────┘  └──────────────────┘  │
-│  ┌──────────────────────────────────────────────────────┐  │
-│  │         Firebase Cloud Messaging (FCM)               │  │
-│  └──────────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────┘
-```
+---
 
 ## Technology Stack
 
-### Frontend Technologies
-- **React.js** (v18+): UI library
-- **React Router** (v6): Client-side routing
-- **Context API**: State management
-- **Tailwind CSS**: Utility-first CSS framework
-- **Leaflet.js**: Interactive maps
-- **Socket.io-client**: Real-time communication
-- **Axios**: HTTP client
+### Frontend
+- **React 18** with React Router v6
+- **Tailwind CSS** for styling (yellow palette design system)
+- **Leaflet + React-Leaflet** for interactive maps
+- **Axios** for REST API calls (with exponential backoff retry interceptor)
+- **Socket.IO client** for real-time location broadcasting
+- **Supabase JS client** for real-time Postgres subscriptions (delivery status, chat messages)
 
-### Backend Technologies
-- **Node.js** (v16+): Runtime environment
-- **Express.js**: Web framework
-- **Socket.io**: WebSocket server
-- **Multer**: File upload middleware
-- **Firebase Admin SDK**: Backend Firebase integration
-- **Cors**: Cross-origin resource sharing
+### Backend
+- **Node.js + Express** REST API
+- **Socket.IO** for WebSocket connections (location updates, delivery events, typing indicators)
+- **Multer + Sharp** for image upload processing
+- **Helmet** for HTTP security headers
+- **CORS** with strict origin allowlist (no wildcard fallback)
+- **express-rate-limit** for API throttling (100 req/15min per IP)
+- **Joi** for schema-based input validation on all endpoints
+- **Winston** for structured JSON logging (file transports in production)
 
-### Cloud Services (All Free Tier)
-- **Firebase Firestore**: NoSQL database
-- **Firebase Authentication**: User management
-- **Firebase Storage**: File storage
-- **Firebase Cloud Messaging**: Push notifications
-- **OpenStreetMap**: Map tiles
-- **Nominatim**: Geocoding service
+### Database and Auth
+- **Supabase PostgreSQL** — all persistent data
+- **Supabase Auth** — JWT-based authentication (email + password)
+- **Supabase Storage** — delivery image uploads (`delivery-images` bucket)
+- **Supabase Realtime** — Postgres change subscriptions for live UI updates
+- **Row-Level Security (RLS)** — enforced at the Postgres level on all tables
 
 ### Deployment
-- **Vercel**: Frontend hosting
-- **Render.com**: Backend hosting
-- **GitHub**: Version control
+- **Vercel** — both frontend (static build) and backend (Node.js serverless function via `@vercel/node`)
+- **Supabase Cloud** — managed Postgres + Auth + Storage + Realtime
 
-## Database Schema (Firestore)
+---
 
-### Collections Structure
+## Database Schema
 
-#### users
-```javascript
-{
-  uid: string,                    // Firebase Auth UID
-  fullName: string,               // User's full name
-  phone: string,                  // Phone number
-  email: string,                  // Email address
-  currentLocation: {              // Last known location
-    lat: number,
-    lng: number
-  },
-  isAvailable: boolean,           // Available for deliveries
-  activeDeliveryId: string|null,  // Current delivery as partner
-  activeSenderId: string|null,    // Current delivery as sender
-  rewardPoints: number,           // Accumulated reward points
-  totalDeliveries: number,        // Completed as partner
-  totalRequests: number,          // Completed as sender
-  rating: number,                 // Average rating
-  createdAt: timestamp,
-  updatedAt: timestamp
-}
+### Tables
+
+**users**
+```
+id (uuid, PK, references auth.users)
+full_name (text)
+email (text)
+phone (text)
+current_location_lat (float)
+current_location_lng (float)
+is_available (boolean)
+reward_points (integer)
+created_at, updated_at (timestamptz)
 ```
 
-**Indexes:**
-- `uid` (primary)
-- `isAvailable` + `currentLocation` (compound - for nearby matching)
-
-#### deliveries
-```javascript
-{
-  id: string,                     // Unique delivery ID
-  senderId: string,               // User who created request
-  senderName: string,             // For display
-  senderPhone: string,            // Contact info
-  
-  deliveryPartnerId: string|null, // Assigned partner
-  partnerName: string|null,
-  partnerPhone: string|null,
-  
-  itemName: string,               // Item description
-  
-  sourceLocation: {               // Pickup location
-    lat: number,
-    lng: number,
-    address: string
-  },
-  
-  destinationLocation: {          // Delivery location
-    lat: number,
-    lng: number,
-    address: string
-  },
-  
-  distance: number,               // Calculated distance (km)
-  
-  deliveryAmount: number,         // Initial amount set by sender
-  agreedAmount: number|null,      // Negotiated amount
-  
-  timeLimit: string,              // Expected delivery time
-  
-  status: string,                 // Current status
-  // pending | accepted | verified | in_transit | delivered | completed | cancelled | disputed
-  
-  itemPhotoUrl: string|null,      // Photo at pickup
-  deliveryPhotoUrl: string|null,  // Photo at delivery
-  
-  rating: number|null,            // 1-5 stars
-  feedback: string|null,          // Text feedback
-  
-  cancellationReason: string|null,
-  cancelledBy: string|null,
-  
-  createdAt: timestamp,
-  acceptedAt: timestamp|null,
-  verifiedAt: timestamp|null,
-  deliveredAt: timestamp|null,
-  completedAt: timestamp|null,
-  cancelledAt: timestamp|null
-}
+**deliveries**
+```
+id (uuid, PK)
+sender_id (uuid, FK -> users)
+delivery_partner_id (uuid, FK -> users, nullable)
+item_name (text)
+item_description (text)
+source_address (text)
+source_lat, source_lng (float)
+destination_address (text)
+destination_lat, destination_lng (float)
+distance (float)
+time_limit (integer, minutes)
+delivery_amount (numeric)
+phone (text)
+status (enum: pending|accepted|picked_up|in_transit|delivered|completed|cancelled|disputed)
+item_photo_url (text)
+delivery_photo_url (text)
+item_verified (boolean)
+item_verified_at (timestamptz)
+cancellation_reason (text)
+cancelled_by (uuid)
+cancelled_at (timestamptz)
+delivered_at (timestamptz)
+completed_at (timestamptz)
+created_at, updated_at (timestamptz)
 ```
 
-**Indexes:**
-- `id` (primary)
-- `senderId` + `status` (compound)
-- `deliveryPartnerId` + `status` (compound)
-- `status` + `createdAt` (compound - for nearby pending)
-
-#### chats
-```javascript
-{
-  id: string,                     // Chat ID
-  deliveryId: string,             // Associated delivery
-  senderId: string,               // Sender user ID
-  deliveryPartnerId: string,      // Partner user ID
-  
-  messages: [                     // Array of messages
-    {
-      id: string,
-      senderId: string,
-      senderName: string,
-      text: string,
-      timestamp: timestamp,
-      type: 'user' | 'system'
-    }
-  ],
-  
-  pinnedAmount: number|null,      // Agreed payment amount
-  pinnedBy: string|null,
-  pinnedAt: timestamp|null,
-  amountConfirmed: boolean,
-  
-  expiresAt: timestamp|null,      // Auto-delete time
-  
-  createdAt: timestamp,
-  lastMessageAt: timestamp
-}
+**chats**
+```
+id (uuid, PK)
+delivery_id (uuid, FK -> deliveries)
+sender_id (uuid, FK -> users)
+delivery_partner_id (uuid, FK -> users)
+agreed_amount (numeric, nullable)
+created_at, updated_at (timestamptz)
 ```
 
-**Indexes:**
-- `id` (primary)
-- `deliveryId` (unique)
-
-#### notifications
-```javascript
-{
-  id: string,                     // Notification ID
-  userId: string,                 // Recipient user ID
-  deliveryId: string|null,        // Related delivery
-  
-  type: string,                   // Notification type
-  // delivery_request | delivery_accepted | delivery_cancelled |
-  // delivery_verified | delivery_completed | message | timeout
-  
-  title: string,                  // Notification title
-  message: string,                // Notification body
-  
-  read: boolean,                  // Read status
-  
-  data: object,                   // Additional data
-  
-  createdAt: timestamp
-}
+**messages**
+```
+id (uuid, PK)
+chat_id (uuid, FK -> chats)
+sender_id (uuid, FK -> users)
+content (text)
+is_system (boolean)
+created_at (timestamptz)
 ```
 
-**Indexes:**
-- `id` (primary)
-- `userId` + `createdAt` (compound)
-- `userId` + `read` (compound)
-
-#### fcmTokens
-```javascript
-{
-  userId: string,                 // User ID
-  token: string,                  // FCM device token
-  device: string,                 // Device info
-  createdAt: timestamp,
-  lastUsedAt: timestamp
-}
+**notifications**
+```
+id (uuid, PK)
+user_id (uuid, FK -> users)
+title (text)
+message (text)
+type (text)
+delivery_id (uuid, nullable)
+is_read (boolean)
+created_at (timestamptz)
 ```
 
-**Indexes:**
-- `userId` (primary)
-
-#### rewards
-```javascript
-{
-  id: string,                     // Reward ID
-  name: string,                   // Reward name
-  description: string,            // Description
-  pointsRequired: number,         // Points needed
-  imageUrl: string,               // Reward image
-  active: boolean,                // Available
-  createdAt: timestamp
-}
+**rewards**
+```
+id (uuid, PK)
+user_id (uuid, FK -> users)
+delivery_id (uuid, FK -> deliveries)
+points (integer)
+action (text)
+created_at (timestamptz)
 ```
 
-## Data Flow Diagrams
+### Row-Level Security
 
-### Delivery Request Flow
+RLS is enabled on all tables. Key policies:
+- **users**: Users can read and update their own row only.
+- **deliveries**: Senders can read/write deliveries where `sender_id = auth.uid()`. Partners can read deliveries where `delivery_partner_id = auth.uid()`. Pending deliveries are readable by all authenticated users for discovery.
+- **chats/messages**: Only the sender and delivery partner of a delivery can access the associated chat and messages.
+- **notifications/rewards**: Users can only see their own records.
+
+---
+
+## Backend Authentication Architecture
+
+The backend uses a dual-client Supabase pattern:
+
+**`supabaseAdmin`** (service role key) is used only for:
+- Token verification via `supabase.auth.getUser(token)`
+- Storage uploads (images require service-level bucket access)
+- Finding nearby available partners across all users
+
+**`createUserClient(token)`** (anon key + user JWT) is used for all user-scoped database operations. This client authenticates as the requesting user so all RLS policies are enforced. It is created per-request in `middleware/auth.js` and attached to `req.supabase`.
+
+This dual pattern ensures that even if the backend logic has a bug, the database layer enforces per-user data isolation.
+
+---
+
+## Real-Time Architecture
+
+### Channel 1: Supabase Postgres Realtime (for data state changes)
+- **Delivery status**: `Sender.jsx` subscribes to `postgres_changes` on `deliveries` filtered to `id=eq.{deliveryId}`.
+- **Partner delivery monitoring**: `DeliveryPartner.jsx` subscribes to changes on `deliveries` filtered to `delivery_partner_id=eq.{userId}`.
+- **Chat messages**: `ChatInterface.jsx` subscribes to `INSERT` events on `messages` filtered to `chat_id=eq.{chatId}`.
+- **Chat updates**: `ChatInterface.jsx` subscribes to `UPDATE` events on `chats` for agreed amount changes.
+
+### Channel 2: Socket.IO (for ephemeral events)
+- **Location broadcasting**: Partner emits `location-update`; sender receives `location-updated` for map updates.
+- **Delivery lifecycle events**: `delivery-created`, `delivery-accepted`, `delivery-cancelled`, `item-verified`, `delivery-completed` broadcast to user rooms (`user:{userId}`) and delivery rooms (`delivery:{deliveryId}`).
+- **Typing indicators**: `typing` events broadcast within delivery rooms.
+- **Amount negotiation**: `pin-amount` and `confirm-amount` update the chat's `agreed_amount` and broadcast to the delivery room.
+
+Socket connections require a valid JWT in `socket.handshake.auth.token`. The server disconnects any unauthenticated connection immediately before any event handler runs.
+
+---
+
+## Delivery Workflow
 
 ```
-Sender                    Backend                   Partner
-  │                         │                         │
-  ├─ Create Request ───────>│                         │
-  │                         ├─ Save to Firestore     │
-  │                         ├─ Find Nearby Partners  │
-  │                         ├─ Send Notifications ──>│
-  │                         │                         │
-  │<─ Request Created ──────┤                         │
-  │                         │                         │
-  │                         │<─ Accept Request ───────┤
-  │                         ├─ Update Status          │
-  │                         ├─ Notify Sender ────────>│
-  │                         ├─ Create Chat ───────────┤
-  │<─ Request Accepted ─────┤                         │
-  │                         │<─ Notify Partner ───────┤
+Sender creates delivery request
+        |
+        v
+Status: PENDING  <--- Visible to nearby delivery partners via GET /api/deliveries/nearby
+        |
+        | Partner calls PUT /api/deliveries/:id/accept
+        | (atomic DB update — prevents double-accept race condition)
+        v
+Status: ACCEPTED  <--- Chat created, system message sent with initial amount
+        |
+        | Partner uploads item photo (POST /api/deliveries/upload-image)
+        v
+Sender sees photo for verification
+        |
+        | Sender approves via Supabase direct update
+        v
+Status: PICKED_UP
+        |
+        | Partner delivers and uploads proof photo
+        v
+Status: DELIVERED  <--- Sender sees delivery proof
+        |
+        | Sender confirms receipt
+        v
+Status: COMPLETED
+        | (or)
+        v
+Status: DISPUTED  <--- Opened by sender if item not received
 ```
 
-### Real-Time Location Tracking
-
-```
-Partner                   Socket.io Server          Sender
-  │                             │                      │
-  ├─ Emit location-update ─────>│                      │
-  │   { lat, lng }              ├─ Update Firestore   │
-  │                             ├─ Emit to room ──────>│
-  │                             │                      ├─ Update Map
-  │                             │                      │
-  (repeat every 10 seconds)
-```
-
-### Item Verification Flow
-
-```
-Partner                   Backend                   Sender
-  │                         │                         │
-  ├─ Upload Photo ─────────>│                         │
-  │                         ├─ Save to Storage        │
-  │                         ├─ Update Delivery        │
-  │                         ├─ Notify Sender ────────>│
-  │                         │                         │
-  │                         │<─ Confirm/Reject ───────┤
-  │                         ├─ Update Status          │
-  │<─ Verification Result ──┤                         │
-  │                         ├─ Notify Sender ────────>│
-```
+---
 
 ## Security Architecture
 
-### Authentication Flow
+### Transport Security
+- All traffic over HTTPS (Vercel and Supabase Cloud enforce TLS)
+- Helmet sets HSTS, X-Frame-Options, X-Content-Type-Options, and related headers
 
-1. **User Signup/Login**
-   - Frontend collects credentials
-   - Firebase Auth creates/authenticates user
-   - Returns ID token to frontend
-   - Frontend stores token in memory/localStorage
+### Authentication
+- Supabase JWT tokens verified on every REST request and Socket.IO connection
+- Unauthenticated sockets are disconnected at the `connection` event before any handler runs
 
-2. **API Authorization**
-   - Frontend sends ID token in Authorization header
-   - Backend verifies token with Firebase Admin SDK
-   - Extracts user ID from token
-   - Proceeds with request
+### Authorization
+- REST: `verifyToken` middleware applied to all `/api/` routes
+- Database: Supabase RLS enforces per-user access even if backend is bypassed
+- The service role key is never used for user-scoped queries
 
-3. **Socket.io Authentication**
-   - Client sends token on connection
-   - Server verifies token
-   - Stores user ID with socket connection
-   - All socket events tied to authenticated user
+### Input Validation
+- All REST endpoints validated by Joi schemas (coordinate bounds, UUID format, string length limits)
+- Socket event handlers validate coordinate bounds and numeric ranges
+- File uploads validated by MIME type allowlist and magic-byte inspection
 
-### Data Security
+### Rate Limiting
+- 100 requests/15min per IP on all `/api/` routes
+- 20 uploads/hour per IP on the image upload endpoint
 
-- **Input Validation**: All inputs validated on backend
-- **SQL Injection**: N/A (NoSQL database)
-- **XSS Protection**: Content sanitization
-- **CSRF Protection**: Token-based auth
-- **Rate Limiting**: Implemented on API routes
-- **HTTPS**: Enforced in production
-- **Environment Variables**: Sensitive data in .env
+---
 
-### Firestore Security Rules
+## Frontend Resilience
 
-```javascript
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    
-    // Users can read/write own profile
-    match /users/{userId} {
-      allow read: if request.auth != null;
-      allow write: if request.auth.uid == userId;
-    }
-    
-    // Deliveries accessible to sender and partner
-    match /deliveries/{deliveryId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null;
-      allow update: if request.auth.uid == resource.data.senderId
-                    || request.auth.uid == resource.data.deliveryPartnerId;
-    }
-    
-    // Chats accessible to participants
-    match /chats/{chatId} {
-      allow read, write: if request.auth != null
-                         && (request.auth.uid == resource.data.senderId
-                         || request.auth.uid == resource.data.deliveryPartnerId);
-    }
-    
-    // Notifications readable by owner
-    match /notifications/{notificationId} {
-      allow read: if request.auth.uid == resource.data.userId;
-      allow write: if false; // Only server writes
-    }
-    
-    // Rewards readable by all authenticated users
-    match /rewards/{rewardId} {
-      allow read: if request.auth != null;
-      allow write: if false; // Only admin
-    }
-  }
-}
-```
+### Error Boundaries
+React `ErrorBoundary` class components wrap each protected route. `ChatInterface` has an inner boundary so chat crashes are isolated.
 
-### Firebase Storage Security Rules
+### Offline Detection
+`useOnlineStatus` hook at the app root listens to `window online/offline` events and shows toast notifications.
 
-```javascript
-rules_version = '2';
-service firebase.storage {
-  match /b/{bucket}/o {
-    
-    // Item photos
-    match /items/{deliveryId}/{filename} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
-                   && request.resource.size < 2 * 1024 * 1024
-                   && request.resource.contentType.matches('image/.*');
-    }
-    
-    // Delivery proof photos
-    match /deliveries/{deliveryId}/{filename} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
-                   && request.resource.size < 2 * 1024 * 1024
-                   && request.resource.contentType.matches('image/.*');
-    }
-    
-    // Profile pictures
-    match /profiles/{userId}/{filename} {
-      allow read: if request.auth != null;
-      allow write: if request.auth.uid == userId
-                   && request.resource.size < 2 * 1024 * 1024
-                   && request.resource.contentType.matches('image/.*');
-    }
-  }
-}
-```
+### Socket Reconnection
+`reconnectionAttempts: Infinity`, exponential backoff to 30 seconds, `randomizationFactor: 0.5` to avoid thundering herd.
 
-## API Architecture
+### API Retry
+Axios interceptor retries on network errors or 5xx responses (up to 3 times, exponential backoff). 4xx errors are not retried.
 
-### REST API Structure
+### State Persistence
+Active delivery ID is persisted in `sessionStorage`. On page refresh, context is restored immediately before the real-time subscription fires.
 
-```
-backend/
-├── server.js                 # Entry point
-├── routes/
-│   ├── auth.js              # Authentication routes
-│   ├── users.js             # User management
-│   ├── deliveries.js        # Delivery CRUD
-│   ├── verification.js      # Photo verification
-│   ├── completion.js        # Delivery completion
-│   ├── chat.js              # Chat operations
-│   ├── notifications.js     # Notification management
-│   └── rewards.js           # Rewards system
-├── controllers/
-│   ├── authController.js
-│   ├── userController.js
-│   ├── deliveryController.js
-│   ├── verificationController.js
-│   ├── completionController.js
-│   ├── chatController.js
-│   └── rewardsController.js
-├── services/
-│   ├── matchingService.js   # Partner matching logic
-│   ├── notificationService.js
-│   ├── cancellationService.js
-│   └── rewardService.js
-├── middleware/
-│   ├── auth.js              # Token verification
-│   ├── errorHandler.js      # Error handling
-│   └── rateLimit.js         # Rate limiting
-├── socket/
-│   ├── deliverySocket.js    # Delivery events
-│   ├── chatSocket.js        # Chat events
-│   └── locationSocket.js    # Location tracking
-└── utils/
-    ├── firebase.js          # Firebase initialization
-    ├── distance.js          # Distance calculation
-    └── imageProcessor.js    # Image compression
-```
+---
 
-### Socket.io Room Strategy
+## CI/CD Pipeline
 
-**Rooms:**
-- `user:{userId}` - Individual user room for notifications
-- `delivery:{deliveryId}` - Delivery-specific room for sender + partner
-- `partners:available` - All available delivery partners
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request to `main`:
 
-**Events:**
-- `join-delivery` - User joins delivery room
-- `leave-delivery` - User leaves delivery room
-- `location-update` - Partner sends location
-- `message` - Chat message
-- `typing` - Typing indicator
-- `delivery-update` - Status change notification
+1. **backend-test**: install, audit, test
+2. **frontend-test**: install, audit, test
+3. **frontend-build** (depends on frontend-test): production build verification
 
-## Frontend Architecture
+Merges to `main` require all three jobs to pass.
 
-### Component Structure
+---
 
-```
-src/
-├── App.jsx                   # Root component
-├── index.jsx                 # Entry point
-├── pages/
-│   ├── Home.jsx             # Landing + request form
-│   ├── Login.jsx            # Login page
-│   ├── Signup.jsx           # Signup page
-│   ├── DeliveryPartner.jsx  # Partner dashboard
-│   ├── Sender.jsx           # Sender dashboard
-│   ├── Rewards.jsx          # Rewards page
-│   ├── Profile.jsx          # User profile
-│   ├── GetStarted.jsx       # Onboarding
-│   └── CompletionScreen.jsx # Delivery complete
-├── components/
-│   ├── Navigation.jsx       # Top navigation
-│   ├── MapPicker.jsx        # Location selector
-│   ├── DeliveryMap.jsx      # Delivery tracking map
-│   ├── DeliveryRequestForm.jsx
-│   ├── ImageUpload.jsx      # Photo capture
-│   ├── VerificationPanel.jsx
-│   ├── ChatInterface.jsx    # Real-time chat
-│   ├── PaymentNegotiation.jsx
-│   ├── StatusBar.jsx        # Delivery status
-│   ├── CancellationModal.jsx
-│   ├── RatingModal.jsx      # Rating UI
-│   ├── DisputePanel.jsx     # Dispute handling
-│   ├── Modal.jsx            # Generic modal
-│   ├── Button.jsx           # Styled button
-│   ├── Input.jsx            # Form input
-│   └── NotificationCenter.jsx
-├── contexts/
-│   ├── AuthContext.jsx      # Auth state
-│   ├── DeliveryContext.jsx  # Active delivery
-│   └── SocketContext.jsx    # Socket connection
-├── hooks/
-│   ├── useAuth.js           # Auth hook
-│   ├── useGeolocation.js    # Location tracking
-│   ├── useSocket.js         # Socket hook
-│   └── useNotifications.js  # Notification hook
-├── utils/
-│   ├── firebase.js          # Firebase config
-│   ├── api.js               # API client
-│   ├── socket.js            # Socket.io client
-│   ├── geocoding.js         # Nominatim integration
-│   └── distance.js          # Distance calculation
-└── styles/
-    └── globals.css          # Global styles
-```
-
-### State Management Strategy
-
-**Context API Structure:**
-
-1. **AuthContext**
-   - Current user
-   - Login/logout functions
-   - Loading state
-
-2. **DeliveryContext**
-   - Active delivery
-   - User role (sender/partner)
-   - Delivery status
-
-3. **SocketContext**
-   - Socket connection
-   - Connection status
-   - Event emitters
-
-**Local Component State:**
-- Form inputs
-- UI state (modals, dropdowns)
-- Temporary data
-
-## Scalability Considerations
-
-### Current MVP Architecture
-- Supports up to 1000 concurrent users
-- Firestore free tier: 50K reads/day
-- Storage: 5GB limit
-- Real-time updates via Socket.io
-
-### Future Scaling Options
-
-1. **Database**
-   - Upgrade to Firebase Blaze plan (pay-as-you-go)
-   - Implement caching layer (Redis)
-   - Optimize queries with proper indexing
-
-2. **Backend**
-   - Multiple backend instances on Render
-   - Load balancing
-   - Microservices architecture
-
-3. **Real-time**
-   - Socket.io Redis adapter for horizontal scaling
-   - Message queue (Bull/RabbitMQ)
-
-4. **CDN**
-   - Cloudflare for static assets
-   - Image optimization service
-
-5. **Monitoring**
-   - Firebase Performance Monitoring
-   - Sentry for error tracking
-   - Custom analytics dashboard
-
-## Performance Optimizations
-
-### Frontend
-- Code splitting with React.lazy()
-- Image lazy loading
-- Debouncing map interactions
-- Virtualization for long lists
-- Service worker for PWA
-- Compress images before upload
+## Environment Variables
 
 ### Backend
-- Response caching
-- Database query optimization
-- Connection pooling
-- Gzip compression
-- Rate limiting
-
-### Real-time
-- Socket.io rooms for targeted broadcasts
-- Throttle location updates (10s intervals)
-- Binary data for large payloads
-- Acknowledge important events
-
-## Monitoring & Logging
-
-### Metrics to Track
-- API response times
-- Database read/write counts
-- Socket connection count
-- Active deliveries
-- Error rates
-- User session duration
-
-### Logging Strategy
-- Console logs in development
-- Firebase Analytics in production
-- Error logging to Firestore
-- Critical errors to email/Slack
-
-## Deployment Architecture
-
-### Frontend (Vercel)
 ```
-GitHub Push → Vercel Build → Deploy to CDN → Live
+PORT=5000
+NODE_ENV=development
+SUPABASE_URL=https://xxxxx.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=<service role key - never expose publicly>
+SUPABASE_ANON_KEY=<anon/public key>
+CORS_ORIGIN=https://your-frontend-domain.vercel.app
+MAX_DELIVERY_RADIUS_KM=10
+LOG_LEVEL=info
 ```
 
-**Configuration (vercel.json):**
-```json
-{
-  "rewrites": [{ "source": "/(.*)", "destination": "/" }],
-  "env": {
-    "REACT_APP_BACKEND_URL": "production-backend-url"
-  }
-}
+### Frontend
 ```
-
-### Backend (Render)
+REACT_APP_BACKEND_URL=https://your-backend.vercel.app
+REACT_APP_SUPABASE_URL=https://xxxxx.supabase.co
+REACT_APP_SUPABASE_ANON_KEY=<anon/public key>
+REACT_APP_MAP_DEFAULT_LAT=28.6139
+REACT_APP_MAP_DEFAULT_LNG=77.2090
+REACT_APP_MAP_DEFAULT_ZOOM=13
 ```
-GitHub Push → Render Build → Deploy to Container → Live
-```
-
-**Configuration (render.yaml):**
-```yaml
-services:
-  - type: web
-    name: happy-delivery-backend
-    env: node
-    buildCommand: npm install
-    startCommand: npm start
-    envVars:
-      - key: NODE_ENV
-        value: production
-```
-
-## Disaster Recovery
-
-### Backup Strategy
-- Firestore automatic daily backups
-- Firebase Storage versioning enabled
-- Git repository backed up on GitHub
-- Environment variables documented
-
-### Recovery Procedures
-1. Restore Firestore from backup
-2. Restore Storage files if needed
-3. Redeploy from GitHub
-4. Update environment variables
-5. Verify all services operational
-
-## Testing Strategy
-
-### Unit Tests
-- Utility functions (distance calculation, etc.)
-- API endpoint logic
-- Component logic
-
-### Integration Tests
-- API endpoint flows
-- Socket.io events
-- Firebase integration
-
-### End-to-End Tests
-- Complete user journeys
-- Critical paths (request → delivery → completion)
-- Payment negotiation flow
-
-### Manual Testing
-- Cross-browser compatibility
-- Mobile responsiveness
-- Real device testing
-- Performance testing
-
-## Constraints & Limitations
-
-### Free Tier Limits
-- **Firestore**: 50K reads, 20K writes, 20K deletes per day
-- **Storage**: 5GB total, 1GB/day downloads
-- **FCM**: Unlimited messages
-- **Render**: 750 hours/month (one instance)
-- **Nominatim**: 1 request/second
-
-### Workarounds
-- Implement client-side caching
-- Optimize database queries
-- Compress images aggressively
-- Debounce geocoding requests
-- Keep backend instance alive with pings
-
-## Future Enhancements
-
-1. **Admin Dashboard**: Manage users, deliveries, disputes
-2. **Analytics**: Detailed insights and reports
-3. **Multi-language**: i18n support
-4. **Payment Integration**: Stripe/PayPal for in-app payments
-5. **Advanced Matching**: ML-based partner recommendations
-6. **Route Optimization**: Optimal delivery paths
-7. **Delivery History**: Complete history with filters
-8. **Scheduled Deliveries**: Book deliveries in advance
-9. **Multiple Items**: Batch deliveries
-10. **Business Accounts**: Corporate delivery solutions
-

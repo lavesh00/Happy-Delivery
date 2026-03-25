@@ -1,23 +1,36 @@
-const { supabase } = require('../utils/supabase');
+const { supabaseAdmin } = require('../utils/supabase');
 const { isWithinRadius } = require('../utils/distance');
+
+// Magic-byte signatures for allowed image types.
+// Validates the actual file content, not the spoofable mimetype header.
+const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+
+const validateMagicBytes = (buffer, mimetype) => {
+  const b = buffer;
+  if (mimetype === 'image/jpeg' || mimetype === 'image/jpg') {
+    return b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF;
+  }
+  if (mimetype === 'image/png') {
+    return b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47;
+  }
+  if (mimetype === 'image/webp') {
+    // RIFF....WEBP
+    return b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46;
+  }
+  return false;
+};
 
 // Get nearby delivery requests for delivery partners
 const getNearbyDeliveries = async (req, res) => {
   try {
+    // lat, lng, radius are already validated and coerced by the validate middleware
     const { lat, lng, radius = 10 } = req.query;
-
-    if (!lat || !lng) {
-      return res.status(400).json({
-        error: 'Latitude and longitude are required',
-      });
-    }
-
     const latitude = parseFloat(lat);
     const longitude = parseFloat(lng);
     const radiusKm = parseFloat(radius);
 
-    // Get all pending deliveries
-    const { data: deliveries, error } = await supabase
+    // Get all pending deliveries using the RLS-enforced user client
+    const { data: deliveries, error } = await req.supabase
       .from('deliveries')
       .select('*')
       .eq('status', 'pending')
@@ -27,7 +40,6 @@ const getNearbyDeliveries = async (req, res) => {
 
     const nearbyDeliveries = [];
     deliveries.forEach(delivery => {
-      // Check if delivery is within radius
       if (isWithinRadius(latitude, longitude, delivery.source_lat, delivery.source_lng, radiusKm)) {
         nearbyDeliveries.push(delivery);
       }
@@ -38,7 +50,7 @@ const getNearbyDeliveries = async (req, res) => {
       count: nearbyDeliveries.length,
     });
   } catch (error) {
-    console.error('Error fetching nearby deliveries:', error);
+    console.error('Error fetching nearby deliveries:', error.message);
     res.status(500).json({
       error: 'Failed to fetch nearby deliveries',
     });
@@ -50,7 +62,9 @@ const getDeliveryById = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const { data: delivery, error } = await supabase
+    // RLS policies on the deliveries table ensure users can only read their own deliveries.
+    // The user client will return null/error if the record doesn't belong to this user.
+    const { data: delivery, error } = await req.supabase
       .from('deliveries')
       .select('*')
       .eq('id', id)
@@ -62,19 +76,9 @@ const getDeliveryById = async (req, res) => {
       });
     }
 
-    // Check if user has access to this delivery
-    if (
-      delivery.sender_id !== req.user.id &&
-      delivery.delivery_partner_id !== req.user.id
-    ) {
-      return res.status(403).json({
-        error: 'Unauthorized access to this delivery',
-      });
-    }
-
     res.json(delivery);
   } catch (error) {
-    console.error('Error fetching delivery:', error);
+    console.error('Error fetching delivery:', error.message);
     res.status(500).json({
       error: 'Failed to fetch delivery',
     });
@@ -82,55 +86,42 @@ const getDeliveryById = async (req, res) => {
 };
 
 // Accept a delivery request
+// Uses a single atomic conditional UPDATE to eliminate the race condition
+// where two partners could simultaneously accept the same delivery.
 const acceptDelivery = async (req, res) => {
   try {
     const { id } = req.params;
 
-    // Get delivery
-    const { data: delivery, error: deliveryError } = await supabase
-      .from('deliveries')
-      .select('*')
-      .eq('id', id)
-      .single();
-
-    if (deliveryError || !delivery) {
-      return res.status(404).json({
-        error: 'Delivery not found',
-      });
-    }
-
-    // Check if delivery is still pending
-    if (delivery.status !== 'pending') {
-      return res.status(400).json({
-        error: 'Delivery is no longer available',
-      });
-    }
-
-    // Check if user is trying to accept their own delivery
-    if (delivery.sender_id === req.user.id) {
-      return res.status(400).json({
-        error: 'Cannot accept your own delivery request',
-      });
-    }
-
-    // Update delivery
-    const { error: updateError } = await supabase
+    // Atomic check-and-update: only succeeds if the delivery is still pending
+    // with no assigned partner and the user is not the sender.
+    // If two requests arrive simultaneously, the DB serializes them and only
+    // one will match all four conditions — the other returns zero rows.
+    const { data: updated, error: updateError } = await req.supabase
       .from('deliveries')
       .update({
         delivery_partner_id: req.user.id,
         status: 'accepted',
         updated_at: new Date().toISOString(),
       })
-      .eq('id', id);
+      .eq('id', id)
+      .eq('status', 'pending')
+      .is('delivery_partner_id', null)
+      .neq('sender_id', req.user.id)
+      .select()
+      .single();
 
-    if (updateError) throw updateError;
+    if (updateError || !updated) {
+      return res.status(409).json({
+        error: 'Delivery is no longer available or you are not eligible to accept it',
+      });
+    }
 
     // Create chat for this delivery
-    const { data: chat, error: chatError } = await supabase
+    const { data: chat, error: chatError } = await req.supabase
       .from('chats')
       .insert({
         delivery_id: id,
-        sender_id: delivery.sender_id,
+        sender_id: updated.sender_id,
         delivery_partner_id: req.user.id,
         agreed_amount: null,
       })
@@ -139,14 +130,14 @@ const acceptDelivery = async (req, res) => {
 
     if (chatError) throw chatError;
 
-    // Add system message (use sender_id as sender_id for system messages - required by schema)
-    await supabase
+    // Add system message
+    await req.supabase
       .from('messages')
       .insert({
         chat_id: chat.id,
-        sender_id: delivery.sender_id, // Use sender's ID (required by schema, but marked as system)
-        content: `Payment for this delivery: Rs. ${delivery.delivery_amount}. This is the initial amount. You can discuss and negotiate directly. The platform does not handle payments - settle directly after delivery.`,
-        is_system: true, // Mark as system message
+        sender_id: updated.sender_id,
+        content: `Payment for this delivery: Rs. ${updated.delivery_amount}. This is the initial amount. You can discuss and negotiate directly. The platform does not handle payments - settle directly after delivery.`,
+        is_system: true,
       });
 
     res.json({
@@ -154,7 +145,7 @@ const acceptDelivery = async (req, res) => {
       deliveryId: id,
     });
   } catch (error) {
-    console.error('Error accepting delivery:', error);
+    console.error('Error accepting delivery:', error.message);
     res.status(500).json({
       error: 'Failed to accept delivery',
     });
@@ -167,8 +158,8 @@ const cancelDelivery = async (req, res) => {
     const { id } = req.params;
     const { reason } = req.body;
 
-    // Get delivery
-    const { data: delivery, error: deliveryError } = await supabase
+    // Get delivery (RLS ensures user can only see their own)
+    const { data: delivery, error: deliveryError } = await req.supabase
       .from('deliveries')
       .select('*')
       .eq('id', id)
@@ -197,8 +188,7 @@ const cancelDelivery = async (req, res) => {
       });
     }
 
-    // Update delivery
-    const { error: updateError } = await supabase
+    const { error: updateError } = await req.supabase
       .from('deliveries')
       .update({
         status: 'cancelled',
@@ -215,7 +205,7 @@ const cancelDelivery = async (req, res) => {
       message: 'Delivery cancelled successfully',
     });
   } catch (error) {
-    console.error('Error cancelling delivery:', error);
+    console.error('Error cancelling delivery:', error.message);
     res.status(500).json({
       error: 'Failed to cancel delivery',
     });
@@ -226,9 +216,9 @@ const cancelDelivery = async (req, res) => {
 const getUserDeliveries = async (req, res) => {
   try {
     const { userId } = req.params;
-    const { role, status } = req.query; // role: 'sender' | 'partner', status: optional
+    const { role, status } = req.query;
 
-    // Check authorization
+    // Authorization check
     if (userId !== req.user.id) {
       return res.status(403).json({
         error: 'Unauthorized access',
@@ -238,40 +228,31 @@ const getUserDeliveries = async (req, res) => {
     let deliveries = [];
 
     if (role === 'sender') {
-      let query = supabase
+      let query = req.supabase
         .from('deliveries')
         .select('*')
         .eq('sender_id', userId);
-      
-      if (status) {
-        query = query.eq('status', status);
-      }
-      
+      if (status) query = query.eq('status', status);
       const { data, error } = await query.order('created_at', { ascending: false });
       if (error) throw error;
       deliveries = data || [];
     } else if (role === 'partner') {
-      let query = supabase
+      let query = req.supabase
         .from('deliveries')
         .select('*')
         .eq('delivery_partner_id', userId);
-      
-      if (status) {
-        query = query.eq('status', status);
-      }
-      
+      if (status) query = query.eq('status', status);
       const { data, error } = await query.order('created_at', { ascending: false });
       if (error) throw error;
       deliveries = data || [];
     } else {
-      // Get both sender and partner deliveries
       const [senderResult, partnerResult] = await Promise.all([
-        supabase
+        req.supabase
           .from('deliveries')
           .select('*')
           .eq('sender_id', userId)
           .order('created_at', { ascending: false }),
-        supabase
+        req.supabase
           .from('deliveries')
           .select('*')
           .eq('delivery_partner_id', userId)
@@ -285,79 +266,65 @@ const getUserDeliveries = async (req, res) => {
         ...(senderResult.data || []).map(d => ({ ...d, userRole: 'sender' })),
         ...(partnerResult.data || []).map(d => ({ ...d, userRole: 'partner' })),
       ];
-
-      // Sort by creation date
       deliveries.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     }
 
     res.json({ deliveries });
   } catch (error) {
-    console.error('Error fetching user deliveries:', error);
+    console.error('Error fetching user deliveries:', error.message);
     res.status(500).json({
       error: 'Failed to fetch deliveries',
     });
   }
 };
 
-// Upload image (item verification or delivery proof) to Supabase Storage
+// Upload image (item verification or delivery proof) to Supabase Storage.
+// Storage uploads use the admin client because the storage bucket policies
+// require service-level access for writes from the backend.
 const uploadImage = async (req, res) => {
   try {
     const { deliveryId, type } = req.body;
     const file = req.file;
 
-    console.log('Upload request received:', { deliveryId, type, hasFile: !!file });
-
     if (!file) {
-      console.error('No file in request');
       return res.status(400).json({ error: 'No image file provided' });
     }
 
     if (!deliveryId || !type) {
-      console.error('Missing deliveryId or type:', { deliveryId, type });
       return res.status(400).json({ error: 'Missing deliveryId or type' });
     }
 
-    // Upload to Supabase Storage
-    const fileName = `${deliveryId}/${type}_${Date.now()}.${file.mimetype.split('/')[1]}`;
-    const filePath = `deliveries/${fileName}`;
+    // Validate MIME type against allowlist
+    if (!ALLOWED_MIME_TYPES.includes(file.mimetype)) {
+      return res.status(400).json({ error: 'Only JPEG, PNG and WebP images are allowed' });
+    }
 
-    console.log('Uploading to Supabase Storage...', {
-      filePath,
-      fileSize: file.buffer.length,
-      mimetype: file.mimetype,
-    });
+    // Validate actual file content via magic bytes (mimetype header is client-controlled)
+    if (!validateMagicBytes(file.buffer, file.mimetype)) {
+      return res.status(400).json({ error: 'Invalid image file content' });
+    }
 
-    const { data, error } = await supabase.storage
+    const extension = file.mimetype.split('/')[1].replace('jpeg', 'jpg');
+    const filePath = `deliveries/${deliveryId}/${type}_${Date.now()}.${extension}`;
+
+    const { error: uploadError } = await supabaseAdmin.storage
       .from('delivery-images')
       .upload(filePath, file.buffer, {
         contentType: file.mimetype,
         upsert: false,
       });
 
-    if (error) {
-      console.error('Supabase Storage upload error:', error);
-      throw error;
-    }
+    if (uploadError) throw uploadError;
 
-    // Get public URL
-    const { data: urlData } = supabase.storage
+    const { data: urlData } = supabaseAdmin.storage
       .from('delivery-images')
       .getPublicUrl(filePath);
 
-    const imageUrl = urlData.publicUrl;
-
-    console.log('Upload successful:', imageUrl);
-
-    return res.json({ imageUrl });
+    return res.json({ imageUrl: urlData.publicUrl });
   } catch (error) {
-    console.error('Error uploading image:', error);
-    console.error('Error details:', {
-      message: error.message,
-      stack: error.stack,
-    });
-    return res.status(500).json({ 
+    console.error('Error uploading image:', error.message);
+    return res.status(500).json({
       error: 'Failed to upload image',
-      details: process.env.NODE_ENV === 'development' ? error.message : undefined,
     });
   }
 };
@@ -370,4 +337,3 @@ module.exports = {
   getUserDeliveries,
   uploadImage,
 };
-

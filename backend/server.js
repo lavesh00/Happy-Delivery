@@ -21,7 +21,8 @@ const server = http.createServer(app);
 const ALLOWED_ORIGINS = [
   'http://localhost:3000',
   'https://happy-delivery-frontend.vercel.app',
-  ...(process.env.CORS_ORIGIN ? [process.env.CORS_ORIGIN] : []),
+  'https://happy-delivery-frontend-nu.vercel.app',
+  ...(process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',').map(o => o.trim()) : []),
 ];
 
 const corsOptions = {

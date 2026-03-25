@@ -22,6 +22,7 @@ const ALLOWED_ORIGINS = [
   'http://localhost:3000',
   'https://happy-delivery-frontend.vercel.app',
   'https://happy-delivery-frontend-nu.vercel.app',
+  'https://happy-delivery-one.vercel.app',
   ...(process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',').map(o => o.trim()) : []),
 ];
 
@@ -50,12 +51,12 @@ const io = new Server(server, {
   },
 });
 
-// Security headers
-app.use(helmet());
-
-// CORS
+// CORS must be registered before helmet so OPTIONS preflight is handled first
 app.options('*', cors(corsOptions));
 app.use(cors(corsOptions));
+
+// Security headers (after CORS so preflight isn't blocked)
+app.use(helmet());
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));

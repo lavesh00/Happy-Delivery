@@ -28,9 +28,10 @@ const ALLOWED_ORIGINS = [
 
 const corsOptions = {
   origin: (origin, callback) => {
-    // Allow server-to-server requests (no origin header)
     if (!origin) return callback(null, true);
     if (ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+    // Allow any vercel.app subdomain (covers all preview/prod deployment URLs)
+    if (origin.endsWith('.vercel.app')) return callback(null, true);
     callback(new Error('CORS policy: origin not allowed'));
   },
   credentials: true,
@@ -44,6 +45,7 @@ const io = new Server(server, {
     origin: (origin, callback) => {
       if (!origin) return callback(null, true);
       if (ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+      if (origin.endsWith('.vercel.app')) return callback(null, true);
       callback(new Error('CORS policy: origin not allowed'));
     },
     methods: ['GET', 'POST'],

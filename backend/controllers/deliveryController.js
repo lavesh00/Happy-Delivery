@@ -97,7 +97,10 @@ const acceptDelivery = async (req, res) => {
     // with no assigned partner and the user is not the sender.
     // If two requests arrive simultaneously, the DB serializes them and only
     // one will match all four conditions — the other returns zero rows.
-    const { data: updated, error: updateError } = await req.supabase
+    // Use admin client: partner accepting someone else's delivery is cross-user.
+    // User is authenticated via verifyToken; the .neq('sender_id') guard
+    // ensures a user cannot accept their own delivery.
+    const { data: updated, error: updateError } = await supabaseAdmin
       .from('deliveries')
       .update({
         delivery_partner_id: req.user.id,
@@ -118,7 +121,7 @@ const acceptDelivery = async (req, res) => {
     }
 
     // Create chat for this delivery
-    const { data: chat, error: chatError } = await req.supabase
+    const { data: chat, error: chatError } = await supabaseAdmin
       .from('chats')
       .insert({
         delivery_id: id,
@@ -132,7 +135,7 @@ const acceptDelivery = async (req, res) => {
     if (chatError) throw chatError;
 
     // Add system message
-    await req.supabase
+    await supabaseAdmin
       .from('messages')
       .insert({
         chat_id: chat.id,

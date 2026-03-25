@@ -46,8 +46,8 @@ export const db = {
         .update({ ...updates, updated_at: new Date().toISOString() })
         .eq('id', userId)
         .select()
-        .single();
-      if (error) throw error;
+        .maybeSingle();
+      if (error && error.code !== 'PGRST116') throw error;
       return data;
     },
   },

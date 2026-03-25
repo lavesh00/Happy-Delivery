@@ -327,7 +327,7 @@ export const AuthProvider = ({ children }) => {
 
   // Update user location
   const updateUserLocation = async (lat, lng) => {
-    if (!user) return;
+    if (!user || !userData) return;
 
     try {
       await db.users.update(user.id, {

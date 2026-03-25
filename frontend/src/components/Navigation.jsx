@@ -1,11 +1,16 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 
 const Navigation = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const isActive = (path) => location.pathname === path;
+  const linkClass = (path) =>
+    `text-sm transition-colors ${isActive(path) ? 'font-semibold text-dark border-b-2 border-dark pb-0.5' : 'text-dark hover:text-gray-700 font-normal'}`;
 
   const handleLogout = async () => {
     await logout();
@@ -36,22 +41,13 @@ const Navigation = () => {
 
           {/* Desktop Navigation Links */}
           <div className="hidden md:flex items-center space-x-8">
-            <Link
-              to="/rewards"
-              className="text-dark hover:text-gray-700 font-normal text-sm transition-colors"
-            >
+            <Link to="/rewards" className={linkClass('/rewards')}>
               Rewards
             </Link>
-            <Link
-              to="/profile"
-              className="text-dark hover:text-gray-700 font-normal text-sm transition-colors"
-            >
+            <Link to="/profile" className={linkClass('/profile')}>
               Profile
             </Link>
-            <Link
-              to="/delivery-partner"
-              className="text-dark hover:text-gray-700 font-normal text-sm transition-colors"
-            >
+            <Link to="/delivery-partner" className={linkClass('/delivery-partner')}>
               Ready
             </Link>
             <button

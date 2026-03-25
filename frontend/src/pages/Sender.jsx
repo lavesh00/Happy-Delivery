@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { db, supabase } from '../utils/supabase';
 import { useAuth } from '../contexts/AuthContext';
+import { subscribeToPartnerLocation, removeChannel } from '../utils/realtime';
 import Navigation from '../components/Navigation';
 import DeliveryMap from '../components/DeliveryMap';
 import ChatInterface from '../components/ChatInterface';
@@ -16,7 +17,7 @@ const Sender = () => {
   const { user } = useAuth();
 
   const [delivery, setDelivery] = useState(null);
-  const [partnerLocation] = useState(null);
+  const [partnerLocation, setPartnerLocation] = useState(null);
   const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
 
@@ -69,6 +70,26 @@ const Sender = () => {
       if (channel) supabase.removeChannel(channel);
     };
   }, [deliveryId, user, navigate]);
+
+  // Subscribe to partner's live location
+  useEffect(() => {
+    const partnerId = delivery?.delivery_partner_id;
+    if (!partnerId) return;
+
+    // Fetch partner's current location on mount
+    db.users.get(partnerId).then((partner) => {
+      if (partner?.current_location_lat && partner?.current_location_lng) {
+        setPartnerLocation({
+          lat: parseFloat(partner.current_location_lat),
+          lng: parseFloat(partner.current_location_lng),
+        });
+      }
+    }).catch(() => { /* ignore */ });
+
+    // Subscribe to live updates
+    const channel = subscribeToPartnerLocation(partnerId, setPartnerLocation);
+    return () => removeChannel(channel);
+  }, [delivery?.delivery_partner_id]);
 
   // Handle item verification
   const handleVerifyItem = async (accepted) => {

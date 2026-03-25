@@ -29,16 +29,25 @@ const getNearbyDeliveries = async (req, res) => {
     const longitude = parseFloat(lng);
     const radiusKm = parseFloat(radius);
 
+    // Pre-filter with a bounding box to avoid loading ALL pending deliveries.
+    // ~111 km per degree of latitude; longitude varies with cos(lat).
+    const deltaLat = radiusKm / 111;
+    const deltaLng = radiusKm / (111 * Math.cos((latitude * Math.PI) / 180));
+
     // Use admin client: partners need cross-user visibility of all pending deliveries.
-    // User is already authenticated above via verifyToken middleware.
     const { data: deliveries, error } = await supabaseAdmin
       .from('deliveries')
       .select('*')
       .eq('status', 'pending')
-      .is('delivery_partner_id', null);
+      .is('delivery_partner_id', null)
+      .gte('source_lat', latitude - deltaLat)
+      .lte('source_lat', latitude + deltaLat)
+      .gte('source_lng', longitude - deltaLng)
+      .lte('source_lng', longitude + deltaLng);
 
     if (error) throw error;
 
+    // Fine-grained Haversine check on the reduced set
     const nearbyDeliveries = [];
     deliveries.forEach(delivery => {
       if (isWithinRadius(latitude, longitude, delivery.source_lat, delivery.source_lng, radiusKm)) {
@@ -220,7 +229,7 @@ const cancelDelivery = async (req, res) => {
 const getUserDeliveries = async (req, res) => {
   try {
     const { userId } = req.params;
-    const { role, status } = req.query;
+    const { role, status, page = 1, limit = 20 } = req.query;
 
     // Authorization check
     if (userId !== req.user.id) {
@@ -228,6 +237,10 @@ const getUserDeliveries = async (req, res) => {
         error: 'Unauthorized access',
       });
     }
+
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+    const offset = (pageNum - 1) * limitNum;
 
     let deliveries = [];
 
@@ -237,7 +250,9 @@ const getUserDeliveries = async (req, res) => {
         .select('*')
         .eq('sender_id', userId);
       if (status) query = query.eq('status', status);
-      const { data, error } = await query.order('created_at', { ascending: false });
+      const { data, error } = await query
+        .order('created_at', { ascending: false })
+        .range(offset, offset + limitNum - 1);
       if (error) throw error;
       deliveries = data || [];
     } else if (role === 'partner') {
@@ -246,7 +261,9 @@ const getUserDeliveries = async (req, res) => {
         .select('*')
         .eq('delivery_partner_id', userId);
       if (status) query = query.eq('status', status);
-      const { data, error } = await query.order('created_at', { ascending: false });
+      const { data, error } = await query
+        .order('created_at', { ascending: false })
+        .range(offset, offset + limitNum - 1);
       if (error) throw error;
       deliveries = data || [];
     } else {
@@ -255,12 +272,14 @@ const getUserDeliveries = async (req, res) => {
           .from('deliveries')
           .select('*')
           .eq('sender_id', userId)
-          .order('created_at', { ascending: false }),
+          .order('created_at', { ascending: false })
+          .range(offset, offset + limitNum - 1),
         req.supabase
           .from('deliveries')
           .select('*')
           .eq('delivery_partner_id', userId)
-          .order('created_at', { ascending: false }),
+          .order('created_at', { ascending: false })
+          .range(offset, offset + limitNum - 1),
       ]);
 
       if (senderResult.error) throw senderResult.error;
@@ -273,7 +292,7 @@ const getUserDeliveries = async (req, res) => {
       deliveries.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     }
 
-    res.json({ deliveries });
+    res.json({ deliveries, page: pageNum, limit: limitNum });
   } catch (error) {
     console.error('Error fetching user deliveries:', error.message);
     res.status(500).json({
@@ -296,6 +315,17 @@ const uploadImage = async (req, res) => {
 
     if (!deliveryId || !type) {
       return res.status(400).json({ error: 'Missing deliveryId or type' });
+    }
+
+    // Verify user is the sender or partner of this delivery
+    const { data: delivery, error: ownerError } = await req.supabase
+      .from('deliveries')
+      .select('sender_id, delivery_partner_id')
+      .eq('id', deliveryId)
+      .single();
+
+    if (ownerError || !delivery) {
+      return res.status(403).json({ error: 'Unauthorized: delivery not found or access denied' });
     }
 
     // Validate MIME type against allowlist

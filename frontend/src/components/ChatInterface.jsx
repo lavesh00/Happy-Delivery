@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase, db } from '../utils/supabase';
 import { useAuth } from '../contexts/AuthContext';
+import { createTypingPresence } from '../utils/realtime';
 import { toast } from './Toast';
 
 // Module-level cache for sender names — persists for the lifetime of the browser tab.
@@ -24,13 +25,44 @@ const ChatInterface = ({ deliveryId, onClose }) => {
   const [pinnedAmount, setPinnedAmount] = useState(null);
   const [tempAmount, setTempAmount] = useState('');
   const [chatId, setChatId] = useState(null);
+  const [othersTyping, setOthersTyping] = useState([]);
   const messagesEndRef = useRef(null);
+  const typingRef = useRef(null); // holds presence channel helpers
+  const typingTimeoutRef = useRef(null);
   // Guard against calling setState on an unmounted component
   const mountedRef = useRef(true);
 
   useEffect(() => {
     return () => { mountedRef.current = false; };
   }, []);
+
+  // Set up typing presence channel
+  useEffect(() => {
+    if (!chatId || !user?.id) return;
+
+    const presence = createTypingPresence(chatId, user.id);
+    if (!presence) return;
+    typingRef.current = presence;
+
+    presence.onPresenceChange((typingUsers) => {
+      if (mountedRef.current) setOthersTyping(typingUsers);
+    });
+
+    return () => {
+      presence.cleanup();
+      typingRef.current = null;
+    };
+  }, [chatId, user?.id]);
+
+  // Handle typing indicator emission
+  const handleTyping = () => {
+    if (!typingRef.current) return;
+    typingRef.current.trackTyping(true);
+    clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = setTimeout(() => {
+      typingRef.current?.trackTyping(false);
+    }, 2000);
+  };
 
   // Scroll to bottom of messages
   const scrollToBottom = () => {
@@ -408,7 +440,7 @@ const ChatInterface = ({ deliveryId, onClose }) => {
       </div>
 
       {/* Messages */}
-      <div className="h-96 overflow-y-auto mb-4 space-y-3 p-4 bg-gray-50 rounded-lg">
+      <div className="h-[50vh] min-h-[250px] max-h-[600px] overflow-y-auto mb-4 space-y-3 p-4 bg-gray-50 rounded-lg">
         {messages.length === 0 ? (
           <div className="text-center text-gray-500 py-8">
             <p>No messages yet. Start the conversation!</p>
@@ -438,6 +470,11 @@ const ChatInterface = ({ deliveryId, onClose }) => {
               )}
             </div>
           ))
+        )}
+        {othersTyping.length > 0 && (
+          <div className="text-xs text-gray-500 italic px-2 py-1">
+            Someone is typing...
+          </div>
         )}
         <div ref={messagesEndRef} />
       </div>
@@ -486,7 +523,7 @@ const ChatInterface = ({ deliveryId, onClose }) => {
         <input
           type="text"
           value={newMessage}
-          onChange={(e) => setNewMessage(e.target.value)}
+          onChange={(e) => { setNewMessage(e.target.value); handleTyping(); }}
           placeholder="Type a message..."
           className="input-field flex-1"
           disabled={sending || !chatId}

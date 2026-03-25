@@ -1,7 +1,8 @@
-import { useRef, useState, useEffect } from 'react';
+import { useRef, useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { db } from '../utils/supabase';
 import { useAuth } from '../contexts/AuthContext';
+import { subscribeToSenderDeliveries, removeChannel } from '../utils/realtime';
 import Navigation from '../components/Navigation';
 import DeliveryRequestForm from '../components/DeliveryRequestForm';
 
@@ -15,24 +16,23 @@ const Home = () => {
     formSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
-  // Fetch active deliveries for the user
-  useEffect(() => {
-    const fetchActiveDeliveries = async () => {
-      if (!user) return;
-
-      try {
-        const deliveries = await db.deliveries.getActiveBySender(user.id);
-        setActiveDeliveries(deliveries);
-      } catch (error) {
-        console.error('Error fetching active deliveries:', error);
-      }
-    };
-
-    fetchActiveDeliveries();
-    // Poll every 10 seconds
-    const interval = setInterval(fetchActiveDeliveries, 10000);
-    return () => clearInterval(interval);
+  // Fetch active deliveries
+  const fetchActiveDeliveries = useCallback(async () => {
+    if (!user) return;
+    try {
+      const deliveries = await db.deliveries.getActiveBySender(user.id);
+      setActiveDeliveries(deliveries);
+    } catch (error) {
+      console.error('Error fetching active deliveries:', error);
+    }
   }, [user]);
+
+  // Load once + subscribe to real-time changes (replaces 10s polling)
+  useEffect(() => {
+    fetchActiveDeliveries();
+    const channel = subscribeToSenderDeliveries(user?.id, fetchActiveDeliveries);
+    return () => removeChannel(channel);
+  }, [user, fetchActiveDeliveries]);
 
   // Show loading state while auth is initializing
   if (loading) {
